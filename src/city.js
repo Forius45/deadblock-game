@@ -2,7 +2,7 @@ import { BLOCK, CHUNK_SIZE, WORLD_SIZE_Y } from './constants.js';
 import { buildLegacyCityBlock } from './city-legacy.js';
 
 export const CITY_GROUND = 6;
-export const CITY_GENERATOR_VERSION = 6;
+export const CITY_GENERATOR_VERSION = 7;
 export const ANTIGRAVITY_CITY_VERSION = 4;
 const ANTIGRAVITY_WORLD_HEIGHT = 36;
 
@@ -52,7 +52,7 @@ export function citySurface(x, z) {
   return BLOCK.GRASS_DEAD;
 }
 
-function addTree(set, treeX, baseY, treeZ, tall = false, rand = null, limit = ANTIGRAVITY_WORLD_HEIGHT, giant = false) {
+function addTree(set, treeX, baseY, treeZ, tall = false, rand = null, limit = ANTIGRAVITY_WORLD_HEIGHT, giant = false, rooted = false) {
   const trunkH = giant ? 7 + Math.floor(rand() * 3) : tall ? 4 + (rand && rand() < 0.5 ? 1 : 0) : 3;
   if (baseY + trunkH + 2 >= limit) return;
   for (let dy = 0; dy < trunkH; dy++) set(treeX, baseY + dy, treeZ, BLOCK.WOOD_LOG);
@@ -60,7 +60,7 @@ function addTree(set, treeX, baseY, treeZ, tall = false, rand = null, limit = AN
   if (giant) {
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       set(treeX + dx, baseY, treeZ + dz, BLOCK.WOOD_LOG);
-      set(treeX + dx, baseY + 1, treeZ + dz, BLOCK.VINES);
+      if (!rooted) set(treeX + dx, baseY + 1, treeZ + dz, BLOCK.VINES);
     }
   }
   for (let dx = -crownR; dx <= crownR; dx++) {
@@ -447,7 +447,7 @@ function park(set, x0, z0, x1, z1, starter, rand, version) {
   const trees = [[x0 + 1, z0 + 1], [x1 - 1, z0 + 1], [x0 + 1, z1 - 1]];
   const giant = version >= 5 && !starter;
   for (const [index, [treeX, treeZ]] of trees.entries()) {
-    addTree(set, treeX, FIRST_FLOOR, treeZ, true, rand, worldHeight(version), giant && index === 0);
+    addTree(set, treeX, FIRST_FLOOR, treeZ, true, rand, worldHeight(version), giant && index === 0, version >= 7);
   }
   // Wild ferns & jungle bushes reclaiming the park grass
   for (let px = x0; px <= x1; px++) {
@@ -499,7 +499,7 @@ function paintVillage(set, randomAt) {
   set(12, FIRST_FLOOR, -118, BLOCK.VILLAGE_SIGN);
 }
 
-function buildCountryChunk(originX, originZ, set, randomAt) {
+function buildCountryChunk(originX, originZ, set, randomAt, version) {
   const cx = Math.floor(originX / CHUNK_SIZE), cz = Math.floor(originZ / CHUNK_SIZE);
   for (let bx = cx - 1; bx <= cx + 1; bx++) {
     for (let bz = cz - 1; bz <= cz + 1; bz++) {
@@ -509,7 +509,7 @@ function buildCountryChunk(originX, originZ, set, randomAt) {
         const x = bx * CHUNK_SIZE + 1 + Math.floor(rng() * 14);
         const z = bz * CHUNK_SIZE + 1 + Math.floor(rng() * 14);
         if (Math.abs(x - VILLAGE.x) < 5 || (x >= -14 && x <= 32 && z >= -150 && z <= -100)) continue;
-        addTree(set, x, FIRST_FLOOR, z, true, rng, WORLD_SIZE_Y, i < 2);
+        addTree(set, x, FIRST_FLOOR, z, true, rng, WORLD_SIZE_Y, i < 2, version >= 7);
         if (rng() < .5) set(x + 1, FIRST_FLOOR, z, BLOCK.JUNGLE_BUSH);
       }
     }
@@ -565,7 +565,7 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
     }
     // Occasional overgrown jungle tree along wide alley intersections
     if (floraRand() < 0.65) {
-      addTree(set, x + 16, FIRST_FLOOR, z + 16, true, floraRand, worldHeight(version), jungle);
+      addTree(set, x + 16, FIRST_FLOOR, z + 16, true, floraRand, worldHeight(version), jungle, version >= 7);
     }
   }
 
@@ -595,9 +595,15 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
   set(x + 16, FIRST_FLOOR, z + 24, BLOCK.DUMPSTER);
   if (version >= 6) {
     const overgrowth = randomAt(bx + 222, bz - 197);
-    streetWreck(set, x + 7 + Math.floor(overgrowth() * 4), z, true);
-    if (overgrowth() < .74) streetWreck(set, x, z + 17 + Math.floor(overgrowth() * 4), false);
-    if (overgrowth() < .55) streetWreck(set, x + 23, z, true);
+    if (version >= 7) {
+      if (overgrowth() < .89) streetWreck(set, x + 7 + Math.floor(overgrowth() * 9), z - Math.floor(overgrowth() * 2), true);
+      if (overgrowth() < .65) streetWreck(set, x + (overgrowth() < .60 ? -2 : 1), z + 14 + Math.floor(overgrowth() * 10), false);
+      if (overgrowth() < .30) streetWreck(set, x + 22 + Math.floor(overgrowth() * 4), z - 2, true);
+    } else {
+      streetWreck(set, x + 7 + Math.floor(overgrowth() * 4), z, true);
+      if (overgrowth() < .74) streetWreck(set, x, z + 17 + Math.floor(overgrowth() * 4), false);
+      if (overgrowth() < .55) streetWreck(set, x + 23, z, true);
+    }
     if (overgrowth() < .72 || isStarterBlock) {
       const tx = x + 25 + Math.floor(overgrowth() * 2), tz = z + 2;
       addTree(set, tx, FIRST_FLOOR, tz, true, overgrowth, worldHeight(version));
@@ -623,7 +629,7 @@ export function generateCityChunk(originX, originZ, setLocal, randomAt, version 
   if (version >= 6 && originZ < COUNTRY_START) {
     buildCountryChunk(originX, originZ, (x, y, z, block) => {
       if (z < COUNTRY_START) set(x, y, z, block);
-    }, randomAt);
+    }, randomAt, version);
     return;
   }
   const firstX = Math.floor((originX - STREET_OFFSET) / STREET_INTERVAL);

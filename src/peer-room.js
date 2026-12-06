@@ -63,7 +63,7 @@ function waitForChannel(channel, signal) {
     () => channel.readyState === 'closed');
 }
 
-function servePeer(channel, engine, roomCode) {
+export function servePeer(channel, engine, roomCode) {
   let member;
   channel.addEventListener('message', event => {
     if (typeof event.data !== 'string' || event.data.length > 32768) return;
@@ -98,7 +98,7 @@ function servePeer(channel, engine, roomCode) {
   return leave;
 }
 
-function remoteRequests(channel) {
+export function remoteRequests(channel) {
   let id = 0;
   const pending = new Map();
   channel.addEventListener('message', event => {
@@ -199,6 +199,7 @@ export class EmbeddedHost {
 
   close() {
     clearInterval(this.timer);
+    this.onlinePeer?.destroy();
     this.cancelInvite();
     for (const peer of this.peers) peer.close();
     this.peers.clear();

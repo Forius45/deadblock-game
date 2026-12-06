@@ -9,12 +9,15 @@ export function loadSettings() {
       return {
         sensitivity: typeof parsed.sensitivity === 'number' ? parsed.sensitivity : 1.0,
         volume: typeof parsed.volume === 'number' ? parsed.volume : 0.65,
+        turnUrl: typeof parsed.turnUrl === 'string' ? parsed.turnUrl : '',
+        turnUser: typeof parsed.turnUser === 'string' ? parsed.turnUser : '',
+        turnKey: typeof parsed.turnKey === 'string' ? parsed.turnKey : '',
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { sensitivity: 1.0, volume: 0.65 };
+  return { sensitivity: 1.0, volume: 0.65, turnUrl: '', turnUser: '', turnKey: '' };
 }
 
 export function saveSettings(settings) {

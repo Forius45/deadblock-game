@@ -1180,3 +1180,8 @@ html, body {
 
 #launcher-download { display: inline-block; margin-top: 14px; font-size: 13px; color: #f0c254; }
 #launcher-download:hover, #launcher-download:focus-visible { color: #ffe3a7; }
+
+#net-short-code { text-transform: uppercase; letter-spacing: .12em; }
+.radio-code { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+#host-short-code { color: #f0c254; font-size: clamp(14px, 3vw, 21px); letter-spacing: .15em; user-select: text; }
+#host-online[hidden], #host-local[hidden] { display: none; }

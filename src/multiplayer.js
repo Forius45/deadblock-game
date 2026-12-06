@@ -104,7 +104,7 @@ export class RoomClient {
       this.removePlayer(entry);
       this.players.delete(id);
     }
-    this.handlers.status('Комната ' + this.info.code + ' · Игроки ' + players.length + '/6');
+    this.handlers.status('Комната ' + (this.info.displayCode || this.info.code) + ' · Игроки ' + players.length + '/6');
   }
 
   applyZombies(states, position) {
@@ -185,7 +185,7 @@ export class RoomClient {
       this.handlers.update(result);
     } catch (error) {
       if (this.controller.signal.aborted) return;
-      this.handlers.status('Комната ' + this.info.code + ' · Восстановление связи…');
+      this.handlers.status('Комната ' + (this.info.displayCode || this.info.code) + ' · Восстановление связи…');
       if (error.status === 404 || performance.now() - this.lastSuccess > 18000) this.handlers.disconnect();
     } finally {
       this.inFlight = false;

@@ -3,6 +3,7 @@ import { BLOCK_INFO, ITEMS } from './constants.js';
 
 // 8x8 grid of 64x64 HD pixel-art tiles = 512x512 single atlas (~1 MB VRAM, 16x more pixels per block, 0 FPS drop!)
 export const ATLAS_TILES = 8;
+export const MODEL_ATLAS_TILE = 41;
 export const TILE_PX = 64;
 
 function mulberry32(seed) {
@@ -870,6 +871,11 @@ export function createBlockAtlas() {
         c.fillRect(bx, S - bh, bw, 4);
       }
     }
+  });
+
+  drawTile(ctx, MODEL_ATLAS_TILE, (c, _rand, size) => {
+    c.fillStyle = '#ffffff';
+    c.fillRect(0, 0, size, size);
   });
 
   const tex = new THREE.CanvasTexture(canvas);

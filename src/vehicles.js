@@ -1,7 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-
-import { painted, boxModel } from './model-geometry.js';
+import { geometryFromModel, mergeModelGeometries, urbanModels } from './model-geometry.js';
 
 const HALF_WIDTH = 0.88;
 const HALF_LENGTH = 1.94;
@@ -40,157 +38,25 @@ function carHash(id) {
   return Math.abs(String(id).split(',').reduce((n, v) => Math.imul(n, 31) + Number(v || 0), 17));
 }
 
-function shadeHex(hex, factor) {
-  const c = new THREE.Color(hex);
-  c.multiplyScalar(factor);
-  return c.getHex();
-}
-
 function makeBody(color, variant) {
-  const dark = 0x2a2f2e;
-  const trim = 0x3b4140;
-  const chrome = 0xbec4bc;
-  const interior = 0x454b49;
-  const seat = 0x565d58;
-  const bodyLow = shadeHex(color, 0.86);
-  const bodyTop = shadeHex(color, 1.07);
-
-  const isWagon = variant === 'wagon';
-  const isHatch = variant === 'hatch';
-  const roofZ = isWagon ? 0.48 : isHatch ? 0.36 : 0.22;
-  const roofLen = isWagon ? 2.26 : isHatch ? 1.98 : 1.66;
-  const rearPillarZ = isWagon ? 1.54 : isHatch ? 1.32 : 1.02;
-
+  const paintModel = urbanModels[`car_${variant}_paint`] || urbanModels.car_sedan_paint;
   const parts = [
-    // Narrow central chassis frame (keeps all 4 wheel arches open with zero tire clipping!)
-    [0, 0.36, 0, 1.08, 0.22, 3.56, dark],
-    // Front lower nose ahead of front wheel well
-    [0, 0.56, -1.70, 1.70, 0.36, 0.34, bodyLow],
-    // Center lower doors / rocker panel cleanly between front & rear wheel wells
-    [0, 0.56, 0.0, 1.72, 0.38, 1.64, bodyLow],
-    // Rear lower tail behind rear wheel well
-    [0, 0.56, 1.70, 1.70, 0.36, 0.34, bodyLow],
-    // Upper continuous beltline above wheel arches
-    [0, 0.84, 0.0, 1.72, 0.22, 3.74, color],
-    // Hood & subtle power bulge
-    [0, 0.96, -1.24, 1.66, 0.14, 1.24, bodyTop],
-    [0, 1.04, -1.16, 0.92, 0.06, 0.94, color],
-    // Rear deck / trunk (shorter on wagon/hatch)
-    ...(isWagon ? [] : [[0, 0.96, isHatch ? 1.58 : 1.48, 1.66, 0.15, isHatch ? 0.54 : 0.76, bodyTop]]),
-    // Roof panel
-    [0, 1.67, roofZ, 1.48, 0.11, roofLen, bodyTop],
-    // Dashboard & illuminated instrument cluster
-    [0, 1.02, -0.64, 1.48, 0.22, 0.28, dark],
-    [-0.36, 1.08, -0.52, 0.42, 0.12, 0.06, 0x263a2e],
-    // Center console & gear stick
-    [0, 0.72, -0.15, 0.24, 0.26, 0.92, trim],
-    [0, 0.96, -0.30, 0.04, 0.22, 0.04, chrome],
-    [0, 1.07, -0.30, 0.07, 0.07, 0.07, dark],
-    // Rear interior parcel shelf / back seat
-    [0, 0.82, 0.82, 1.44, 0.32, 0.44, seat],
-    [0, 1.12, 0.98, 1.42, 0.34, 0.14, seat],
-    // Rearview mirror hanging from roof
-    [0, 1.54, -0.56, 0.24, 0.065, 0.05, dark],
-    // Front & rear bumpers with dark impact strips
-    [0, 0.47, -1.89, 1.76, 0.15, 0.13, chrome],
-    [0, 0.47, -1.94, 1.64, 0.07, 0.05, dark],
-    [0, 0.47, 1.89, 1.76, 0.15, 0.13, chrome],
-    [0, 0.47, 1.94, 1.64, 0.07, 0.05, dark],
-    // Front radiator grille + horizontal slats
-    [0, 0.75, -1.87, 0.84, 0.20, 0.06, dark],
-    [0, 0.79, -1.89, 0.78, 0.03, 0.04, chrome],
-    [0, 0.71, -1.89, 0.78, 0.03, 0.04, chrome],
-    // License plates
-    [0, 0.56, -1.91, 0.34, 0.11, 0.03, 0xd8d0b0],
-    [0, 0.68, 1.88, 0.36, 0.12, 0.03, 0xd8d0b0],
-    // Exhaust pipe
-    [0.52, 0.34, 1.90, 0.10, 0.09, 0.18, chrome],
+    geometryFromModel(paintModel, color),
+    geometryFromModel(urbanModels.car_base_trim),
   ];
-
-  // Wagon roof rack rails
-  if (isWagon) {
-    for (const side of [-1, 1]) {
-      parts.push([side * 0.62, 1.76, 0.52, 0.06, 0.06, 1.96, dark]);
-    }
-    for (const z of [-0.25, 0.55, 1.32]) {
-      parts.push([0, 1.76, z, 1.24, 0.04, 0.06, dark]);
-    }
+  if (variant === 'wagon' && urbanModels.car_wagon_rack) {
+    parts.push(geometryFromModel(urbanModels.car_wagon_rack));
   }
-
-  for (const side of [-1, 1]) {
-    const x = side * 0.76;
-    // Flared dark wheel-arch lips over front & rear wells
-    for (const wz of [-1.22, 1.22]) {
-      parts.push([side * 0.85, 0.72, wz, 0.08, 0.07, 0.78, trim]);
-    }
-    // Side body rub strip
-    parts.push([side * 0.87, 0.64, 0.0, 0.04, 0.06, 1.60, trim]);
-    // Cabin door sills & A/B/C pillars
-    parts.push([x, 0.96, roofZ, 0.14, 0.14, roofLen + 0.12, color]);
-    for (const pz of [-0.62, 0.24, rearPillarZ]) {
-      parts.push([x, 1.32, pz, 0.09, 0.64, 0.10, color]);
-    }
-    if (isWagon) {
-      parts.push([x, 1.32, 0.92, 0.08, 0.64, 0.08, trim]);
-    }
-    // Side mirrors
-    parts.push([side * 0.94, 1.13, -0.52, 0.16, 0.11, 0.13, dark]);
-    parts.push([side * 0.84, 1.11, -0.52, 0.10, 0.05, 0.06, trim]);
-    // Door handles (front & rear)
-    parts.push([side * 0.88, 0.92, 0.06, 0.04, 0.045, 0.14, chrome]);
-    parts.push([side * 0.88, 0.92, 0.74, 0.04, 0.045, 0.14, chrome]);
-    // Front bucket seats + headrests
-    parts.push([side * 0.39, 0.78, 0.04, 0.50, 0.20, 0.48, interior]);
-    parts.push([side * 0.39, 1.07, 0.24, 0.48, 0.42, 0.16, seat]);
-    parts.push([side * 0.39, 1.34, 0.25, 0.28, 0.18, 0.13, seat]);
-  }
-
-  return boxModel(parts);
+  return mergeModelGeometries(parts);
 }
 
 function getWheelGeometry() {
-  if (!wheelGeometry) {
-    const tire = painted(
-      new THREE.CylinderGeometry(0.34, 0.34, 0.23, 14).rotateZ(Math.PI / 2),
-      0x1f2220,
-      0,
-      0,
-      0
-    );
-    const rim = painted(
-      new THREE.CylinderGeometry(0.21, 0.21, 0.245, 10).rotateZ(Math.PI / 2),
-      0x9aa09a,
-      0,
-      0,
-      0
-    );
-    const hub = painted(
-      new THREE.CylinderGeometry(0.09, 0.09, 0.26, 8).rotateZ(Math.PI / 2),
-      0x434846,
-      0,
-      0,
-      0
-    );
-    wheelGeometry = mergeGeometries([tire, rim, hub]);
-    tire.dispose();
-    rim.dispose();
-    hub.dispose();
-  }
+  if (!wheelGeometry) wheelGeometry = geometryFromModel(urbanModels.road_wheel);
   return wheelGeometry;
 }
 
 function getSteeringWheelGeometry() {
-  if (!steeringWheelGeometry) {
-    steeringWheelGeometry = boxModel([
-      [0, 0.14, 0, 0.26, 0.04, 0.04, 0x222625],
-      [0, -0.14, 0, 0.26, 0.04, 0.04, 0x222625],
-      [-0.14, 0, 0, 0.04, 0.26, 0.04, 0x222625],
-      [0.14, 0, 0, 0.04, 0.26, 0.04, 0x222625],
-      [0, 0, 0, 0.24, 0.04, 0.035, 0x3b403e],
-      [0, -0.06, 0, 0.045, 0.14, 0.035, 0x3b403e],
-      [0, 0, 0.01, 0.08, 0.08, 0.04, 0x2c302e],
-    ]);
-  }
+  if (!steeringWheelGeometry) steeringWheelGeometry = geometryFromModel(urbanModels.steering_wheel);
   return steeringWheelGeometry;
 }
 

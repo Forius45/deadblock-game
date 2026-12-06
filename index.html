@@ -153,14 +153,22 @@
   <div id="menu-multiplayer" class="screen hidden">
     <div class="panel menu-box radio-panel">
       <h2>Мультиплеер</h2>
-      <p>Ведущий раздаёт приглашения. До шести игроков в одной локальной сети.</p>
+      <p>До шести игроков. Ведущий создаёт комнату и делится кодом.</p>
       <label for="net-name">Позывной</label>
       <input id="net-name" maxlength="20" autocomplete="nickname" value="Выживший">
       <div class="radio-actions">
         <button id="net-back" class="btn" type="button">Назад</button>
         <button id="net-create" class="btn primary" type="button">Создать комнату</button>
       </div>
-      <div id="net-guest" class="radio-section">
+      <div class="radio-join radio-section">
+        <label for="net-short-code">Код друга</label>
+        <input id="net-short-code" maxlength="14" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH">
+        <button id="net-online-join" class="btn" type="button">Подключиться</button>
+      </div>
+      <details class="radio-section">
+        <summary>Локальная сеть</summary>
+        <button id="net-lan-create" class="btn small" type="button">Создать локальную комнату</button>
+        <div id="net-guest">
         <label for="net-invite-code">Приглашение ведущего</label>
         <textarea id="net-invite-code" rows="2" maxlength="24000" spellcheck="false" placeholder="Вставьте приглашение"></textarea>
         <button id="net-answer" class="btn" type="button">Подготовить ответ</button>
@@ -169,7 +177,17 @@
           <textarea id="net-answer-code" rows="2" readonly spellcheck="false"></textarea>
           <button id="net-copy-answer" class="btn small" type="button">Скопировать ответ</button>
         </div>
-      </div>
+        </div>
+      </details>
+      <details id="net-turn" class="radio-section">
+        <summary>Ретранслятор TURN</summary>
+        <label for="net-turn-url">Адрес TURN</label>
+        <input id="net-turn-url" placeholder="turn:relay.example:3478" spellcheck="false">
+        <label for="net-turn-user">Имя пользователя</label>
+        <input id="net-turn-user" autocomplete="off">
+        <label for="net-turn-key">Пароль TURN</label>
+        <input id="net-turn-key" type="password" autocomplete="off">
+      </details>
       <details id="net-server" class="radio-section">
         <summary>Комнаты сервера</summary>
         <div class="radio-join">
@@ -186,6 +204,15 @@
   <div id="menu-invite" class="screen hidden">
     <div class="panel menu-box radio-panel">
       <h2>Пригласить игрока</h2>
+      <div id="host-online" hidden>
+        <p>Отправьте код друзьям. Они смогут открыть игру и ввести его в меню мультиплеера.</p>
+        <label for="host-short-code">Код комнаты</label>
+        <div class="radio-code">
+          <input id="host-short-code" readonly aria-label="Код комнаты через интернет">
+          <button id="host-short-copy" class="btn" type="button">Скопировать</button>
+        </div>
+      </div>
+      <div id="host-local">
       <p>Отправьте приглашение другу. Когда он пришлёт ответ, вставьте его сюда.</p>
       <label for="host-invite-code">Ваше приглашение</label>
       <textarea id="host-invite-code" rows="2" readonly spellcheck="false"></textarea>
@@ -196,6 +223,7 @@
       <label for="host-answer-code">Ответ друга</label>
       <textarea id="host-answer-code" rows="2" maxlength="24000" spellcheck="false" placeholder="Вставьте ответ друга"></textarea>
       <button id="host-accept" class="btn" type="button">Подключить игрока</button>
+      </div>
       <p id="host-status" role="status"></p>
       <div class="radio-actions">
         <button id="host-back" class="btn" type="button">Назад</button>

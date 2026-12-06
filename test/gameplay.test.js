@@ -304,3 +304,25 @@ test('a pursuing zombie follows the route around a wall in the live update loop'
   assert.ok(zombie.group.position.x > 9);
   assert.ok(attack);
 });
+
+
+test('windows have one pane and foliage ray picks the visible hanging face', () => {
+  const { world } = makeWorld();
+  world.setBlock(7, 8, 8, BLOCK.BRICK);
+  world.setBlock(9, 8, 8, BLOCK.BRICK);
+  world.setBlock(8, 8, 8, BLOCK.GLASS);
+  assert.equal(world.chunkMeshes.get('0,0').glassMesh.geometry.attributes.position.count, 4);
+
+  const alongGlass = new THREE.Vector3(1, 0, 0);
+  const insideRecess = new THREE.Vector3(8.15, 8.45, 8.1);
+  assert.equal(world.raycast(insideRecess, alongGlass, 0.4), null);
+  const windowHit = world.raycast(new THREE.Vector3(8.5, 8.45, 7.25), new THREE.Vector3(0, 0, 1), 3);
+  assert.equal(windowHit.blockId, BLOCK.GLASS);
+  assert.ok(windowHit.dist > 1.1);
+
+  world.setBlock(10, 7, 10, BLOCK.VINES);
+  world.setBlock(10, 7, 9, BLOCK.WOOD_LOG);
+  assert.equal(world.propRotation(10, 7, 10, BLOCK.VINES), 0);
+  assert.equal(world.raycast(new THREE.Vector3(9.5, 7.5, 10.8), alongGlass, 2), null);
+  assert.equal(world.raycast(new THREE.Vector3(9.5, 7.5, 10.2), alongGlass, 2).blockId, BLOCK.VINES);
+});

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomClient, roomRequest } from './multiplayer.js';
 import { EmbeddedHost, answerInvite } from './peer-room.js';
+import { openInternetRoom, joinInternetRoom } from './internet-room.js';
 import {
   BLOCK,
   BLOCK_INFO,
@@ -289,6 +290,7 @@ const hostAnswerCode = document.querySelector('#host-answer-code');
 let embeddedHost = null;
 let inviteBusy = false;
 let guestConnection = null;
+let internetLobby = null;
 let party = null;
 let joiningRoom = false;
 const lootedShelves = new Set();
@@ -723,6 +725,8 @@ function setAppState(nextState) {
   if (nextState !== 'playing') sound.engine(null);
   if (nextState === 'menu') {
     guestConnection?.abort();
+    internetLobby?.abort();
+    internetLobby = null;
     guestConnection = null;
     if (party) party.close();
     else embeddedHost?.close();
@@ -759,7 +763,7 @@ function setAppState(nextState) {
     el.btnSave.disabled = Boolean(party);
     document.querySelector('#btn-invite').classList.toggle('hidden', !embeddedHost);
     document.querySelector('#pause-room').hidden = !party;
-    if (party) document.querySelector('#pause-room-code').value = party.info.code;
+    if (party) document.querySelector('#pause-room-code').value = party.info.displayCode || party.info.code;
     exitPointerLockSafe();
   } else if (nextState === 'inventory') {
     el.hud.classList.remove('hidden');
@@ -912,7 +916,7 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
 
   if (room) {
     partyStatus.classList.remove('hidden');
-    partyStatus.textContent = 'Комната ' + room.code;
+    partyStatus.textContent = 'Комната ' + (room.displayCode || room.code);
     if (embeddedHost) embeddedHost.lobby = false;
     party = new RoomClient(scene, world, zombieMgr, room, {
       status: message => { partyStatus.textContent = message; },
@@ -2777,6 +2781,10 @@ function tick(now) {
     if (bInfo?.isBed && bInfo.mate && world.getBlock(target.x + bInfo.dx, target.y, target.z + bInfo.dz) === bInfo.mate) {
       selectionBox.scale.set(bInfo.dx ? 2 : 1, 0.62, bInfo.dz ? 2 : 1);
       selectionBox.position.set(target.x + 0.5 + bInfo.dx * 0.5, target.y + 0.31, target.z + 0.5 + bInfo.dz * 0.5);
+    } else if (target.blockId === BLOCK.VINES || target.blockId === BLOCK.GLASS) {
+      const [x0,y0,z0,x1,y1,z1] = world.propBounds(target.x,target.y,target.z,target.blockId);
+      selectionBox.scale.set(x1-x0,y1-y0,z1-z0);
+      selectionBox.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
     } else {
       selectionBox.scale.set(1, 1, 1);
       selectionBox.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5);
@@ -3414,6 +3422,69 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', clearInput);
 
 // ---------------- MENU BUTTONS ----------------
+function relayCredentials() {
+  const urls = document.querySelector('#net-turn-url').value.trim();
+  const username = document.querySelector('#net-turn-user').value.trim();
+  const credential = document.querySelector('#net-turn-key').value;
+  settings.turnUrl = urls;
+  settings.turnUser = username;
+  settings.turnKey = credential;
+  saveSettings(settings);
+  if (!urls) return null;
+  if (!/^turns?:[^\s]+$/i.test(urls)) throw new Error('Адрес ретранслятора должен начинаться с turn: или turns:.');
+  return { urls, username, credential };
+}
+
+function setOnlineButtonsDisabled(disabled) {
+  document.querySelector('#net-create').disabled = disabled;
+  document.querySelector('#net-online-join').disabled = disabled;
+}
+
+async function connectOnline(create) {
+  if (internetLobby || joiningRoom || guestConnection) return;
+  const controller = new AbortController();
+  internetLobby = controller;
+  setOnlineButtonsDisabled(true);
+  netStatus.textContent = create ? 'Регистрируем комнату в сети…' : 'Подключаемся к комнате…';
+  let host = null;
+  try {
+    const turn = relayCredentials();
+    if (create) {
+      host = new EmbeddedHost(multiplayerName());
+      embeddedHost = host;
+      await openInternetRoom(host, turn, controller.signal, (count) => {
+        if (embeddedHost !== host) return;
+        inviteStatus.textContent = count > 1
+          ? `Друг подключился! Игроков в комнате: ${count}/6`
+          : 'Ожидаем подключения друзей по коду…';
+        if (count > 1) sound.pickup();
+      });
+      if (controller.signal.aborted) return;
+      netStatus.textContent = '';
+      inviteStatus.textContent = 'Комната открыта в интернете! Отправьте 8-значный код другу.';
+      showInviteMenu();
+    } else {
+      const code = document.querySelector('#net-short-code').value;
+      const { info, transport } = await joinInternetRoom(code, multiplayerName(), turn, controller.signal);
+      if (controller.signal.aborted || appState !== 'multiplayer') {
+        transport.close();
+        return;
+      }
+      netStatus.textContent = '';
+      startRoom(info, transport);
+    }
+  } catch (error) {
+    if (host && embeddedHost === host) {
+      host.close();
+      embeddedHost = null;
+    }
+    if (!controller.signal.aborted) netStatus.textContent = error.message;
+  } finally {
+    if (internetLobby === controller) internetLobby = null;
+    setOnlineButtonsDisabled(false);
+  }
+}
+
 function multiplayerName() {
   return document.querySelector('#net-name').value.trim();
 }
@@ -3447,9 +3518,13 @@ async function createInviteCode() {
 }
 
 function showInviteMenu() {
+  const shortCode = embeddedHost.info.displayCode;
+  document.querySelector('#host-online').hidden = !shortCode;
+  document.querySelector('#host-local').hidden = Boolean(shortCode);
+  document.querySelector('#host-short-code').value = shortCode || '';
   document.querySelector('#host-play').textContent = party ? 'Продолжить игру' : 'Начать игру';
   setAppState('invite');
-  if (!hostInviteCode.value && !inviteBusy) createInviteCode();
+  if (!shortCode && !hostInviteCode.value && !inviteBusy) createInviteCode();
 }
 
 function closeInviteMenu() {
@@ -3486,7 +3561,7 @@ async function acceptGuest() {
 }
 
 async function prepareGuest() {
-  if (guestConnection || joiningRoom) return;
+  if (guestConnection || joiningRoom || internetLobby) return;
   const controller = new AbortController();
   guestConnection = controller;
   const prepare = document.querySelector('#net-answer');
@@ -3535,7 +3610,7 @@ function copyRoomCode(input, status) {
 }
 
 async function connectRoom(action) {
-  if (joiningRoom || guestConnection) return;
+  if (joiningRoom || guestConnection || internetLobby) return;
   joiningRoom = true;
   const code = document.querySelector('#net-room').value.trim().toUpperCase();
   const name = multiplayerName();
@@ -3558,13 +3633,22 @@ async function connectRoom(action) {
 document.querySelector('#btn-multiplayer').addEventListener('click', () => {
   document.querySelector('#net-server').hidden = location.protocol === 'file:';
   document.querySelector('#net-answer-box').hidden = true;
+  document.querySelector('#net-turn-url').value = settings.turnUrl || '';
+  document.querySelector('#net-turn-user').value = settings.turnUser || '';
+  document.querySelector('#net-turn-key').value = settings.turnKey || '';
   netStatus.textContent = '';
   setAppState('multiplayer');
 });
 document.querySelector('#pause-room-code').addEventListener('focus', event => event.target.select());
 document.querySelector('#net-back').addEventListener('click', () => setAppState('menu'));
-document.querySelector('#net-create').addEventListener('click', () => {
-  if (guestConnection || joiningRoom) return;
+document.querySelector('#net-create').addEventListener('click', () => connectOnline(true));
+document.querySelector('#net-online-join').addEventListener('click', () => connectOnline(false));
+document.querySelector('#net-short-code').addEventListener('keydown', event => {
+  if (event.key === 'Enter') connectOnline(false);
+});
+document.querySelector('#host-short-copy').addEventListener('click', () => copyRoomCode(document.querySelector('#host-short-code'), inviteStatus));
+document.querySelector('#net-lan-create').addEventListener('click', () => {
+  if (guestConnection || joiningRoom || internetLobby) return;
   embeddedHost = new EmbeddedHost(multiplayerName());
   hostInviteCode.value = '';
   inviteStatus.textContent = '';
@@ -3669,7 +3753,7 @@ el.btnRestart.addEventListener('click', async () => {
     const { code, token } = previous.info;
     const room = await previous.transport.request('respawn', { code, token }, AbortSignal.timeout(8000));
     if (party !== previous) return;
-    startRoom(room, previous.transport);
+    startRoom({ ...room, displayCode: previous.info.displayCode }, previous.transport);
   } catch (error) {
     if (party === previous) {
       setAppState('menu');

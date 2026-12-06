@@ -10,17 +10,36 @@ const releaseDir = path.join(__dirname, 'release');
 const docsDir = path.join(__dirname, 'docs');
 
 const htmlPath = path.join(distDir, 'index.html');
-const cssFile = fs.readdirSync(assetsDir).find((f) => f.endsWith('.css'));
-const jsFile = fs.readdirSync(assetsDir).find((f) => f.endsWith('.js'));
-
-if (!fs.existsSync(htmlPath) || !cssFile || !jsFile) {
+if (!fs.existsSync(htmlPath)) {
   console.error('Сначала выполните npm run build!');
   process.exit(1);
 }
 
 let html = fs.readFileSync(htmlPath, 'utf8').replace(/\r*\n/g, '\n');
-const css = fs.readFileSync(path.join(assetsDir, cssFile), 'utf8');
-const js = fs.readFileSync(path.join(assetsDir, jsFile), 'utf8');
+
+// Always extract the exact hashed JS/CSS referenced by the fresh dist/index.html
+// (never guess via readdirSync, which could pick an old stale asset!).
+const jsMatch = html.match(/<script[^>]*src="([^"]+\.js)"[^>]*><\/script>/i);
+const cssMatch = html.match(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/i)
+  || html.match(/<link[^>]*href="([^"]+\.css)"[^>]*rel="stylesheet"[^>]*>/i);
+
+const resolveDistAsset = (ref) => {
+  if (!ref) return null;
+  const clean = ref.replace(/^\.?\//, '');
+  const full = path.join(distDir, clean);
+  return fs.existsSync(full) ? full : null;
+};
+
+const jsPath = resolveDistAsset(jsMatch?.[1]);
+const cssPath = resolveDistAsset(cssMatch?.[1]);
+
+if (!cssPath || !jsPath) {
+  console.error('Не найдены актуальные JS/CSS файлы из dist/index.html. Выполните npm run build!');
+  process.exit(1);
+}
+
+const css = fs.readFileSync(cssPath, 'utf8');
+const js = fs.readFileSync(jsPath, 'utf8');
 
 const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
 const safeCss = css.replace(/<\/style>/gi, '<\\/style>');

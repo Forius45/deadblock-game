@@ -5,10 +5,12 @@ import {
   CHUNK_SIZE,
   WORLD_SIZE_Y,
 } from './constants.js';
-import { ATLAS_TILES } from './textures.js';
+import { ATLAS_TILES, MODEL_ATLAS_TILE } from './textures.js';
+import { urbanModels } from './model-geometry.js';
 import { CITY_GENERATOR_VERSION, generateCityChunk, worldHeight } from './city.js';
 import { BLOCK_MODELS, doorModel } from './block-models.js';
 
+const WRECK_PARTS = ['hood', 'cabin', 'trunk'];
 const RENDER_RADIUS = 3; // 7x7 = 49 active rendered chunks (~56 blocks radius, matches fog!)
 const DATA_RADIUS = RENDER_RADIUS + 1;
 const UNLOAD_RADIUS = RENDER_RADIUS + 3;
@@ -134,7 +136,7 @@ export class VoxelWorld {
       map: atlasTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.32,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -840,6 +842,63 @@ export class VoxelWorld {
     }
   }
 
+  propRotation(x, y, z, block) {
+    if (block === BLOCK.VINES) {
+      // The mesh trails down a single face, following the nearest trunk or wall.
+      const neighbors = [[0,-1], [1,0], [0,1], [-1,0]];
+      const attached = neighbors.findIndex(([dx,dz]) => {
+        const support = this.getBlock(x + dx, y, z + dz);
+        return support !== BLOCK.LEAVES_DEAD && Boolean(BLOCK_INFO[support]?.solid);
+      });
+      return attached >= 0 ? attached : (Math.imul(x,29) ^ Math.imul(z,19)) & 3;
+    }
+    const score = (dx, dz) => [-1,1].reduce((value, sign) => {
+      const bx = x + dx * sign, bz = z + dz * sign;
+      return value + (this.isSolid(bx,y,bz) ? 3 : 0) + (this.isSolid(bx,y+1,bz) ? 1 : 0) +
+        (this.getBlock(bx + dx * sign,y,bz + dz * sign) === BLOCK.GLASS ? 1 : 0);
+    }, 0);
+    return score(1,0) >= score(0,1) ? 0 : 1;
+  }
+
+  propBounds(x, y, z, block) {
+    const side = this.propRotation(x,y,z,block);
+    const flat = block === BLOCK.VINES ? [.08,.31] : [.39,.60];
+    const thickness = side >= 2 ? [1-flat[1],1-flat[0]] : flat;
+    return side % 2 === 0
+      ? [x,y,z+thickness[0],x+1,y+1,z+thickness[1]]
+      : [x+1-thickness[1],y,z,x+1-thickness[0],y+1,z+1];
+  }
+
+  pushModel(buffer, {p,n,c,i:indices}, x, y, z, side = 0, tint = 1) {
+    const u = ((MODEL_ATLAS_TILE % ATLAS_TILES) + .5) / ATLAS_TILES;
+    const v = 1 - (Math.floor(MODEL_ATLAS_TILE / ATLAS_TILES) + .5) / ATLAS_TILES;
+    const start = buffer.positions.length / 3;
+    for (let i = 0; i < p.length; i += 3) {
+      const px = p[i], pz = p[i+2], nx = n[i], nz = n[i+2];
+      const localX = side === 0 ? px : side === 1 ? 1-pz : side === 2 ? 1-px : pz;
+      const localZ = side === 0 ? pz : side === 1 ? px : side === 2 ? 1-pz : 1-px;
+      buffer.positions.push(x+localX,y+p[i+1],z+localZ);
+      buffer.normals.push(side === 0 ? nx : side === 1 ? -nz : side === 2 ? -nx : nz,
+        n[i+1], side === 0 ? nz : side === 1 ? nx : side === 2 ? -nz : -nx);
+      buffer.colors.push(c[i]*tint,c[i+1]*tint,c[i+2]*tint);
+      buffer.uvs.push(u,v);
+    }
+    for (const index of indices) buffer.indices.push(start+index);
+  }
+
+  pushWindowPane(buffer, x, y, z, side) {
+    const base = buffer.positions.length / 3;
+    const u = ((MODEL_ATLAS_TILE % ATLAS_TILES) + .5) / ATLAS_TILES;
+    const v = 1 - (Math.floor(MODEL_ATLAS_TILE / ATLAS_TILES) + .5) / ATLAS_TILES;
+    for (const [h, height] of [[.07,.07],[.93,.07],[.93,.93],[.07,.93]]) {
+      buffer.positions.push(x+(side ? .5 : h), y+height, z+(side ? h : .5));
+      buffer.normals.push(side ? -1 : 0, 0, side ? 0 : 1);
+      buffer.colors.push(.39,.58,.65);
+      buffer.uvs.push(u,v);
+    }
+    buffer.indices.push(base,base+1,base+2,base,base+2,base+3);
+  }
+
   pushBox(buf, x0, y0, z0, x1, y1, z1, tileIdx, shadeScale = 1.0) {
     const u0 = (tileIdx % ATLAS_TILES) / ATLAS_TILES + 0.0005;
     const v1 = 1 - Math.floor(tileIdx / ATLAS_TILES) / ATLAS_TILES - 0.0005;
@@ -903,6 +962,27 @@ export class VoxelWorld {
           if (!info) continue;
           const x = worldX0 + lx;
 
+          if (b === BLOCK.GLASS) {
+            const side = this.propRotation(x,y,z,b);
+            this.pushModel(opaque, urbanModels.window, x,y,z,side);
+            this.pushWindowPane(glass,x,y,z,side);
+            continue;
+          }
+          if (b === BLOCK.VINES) {
+            this.pushModel(opaque, urbanModels.vine,x,y,z,this.propRotation(x,y,z,b));
+            continue;
+          }
+          if (b >= BLOCK.WRECK_HOOD_X && b <= BLOCK.WRECK_TRUNK_Z) {
+            const variant = b - BLOCK.WRECK_HOOD_X;
+            const rotation = Number(variant >= 3);
+            const part = variant % 3;
+            const centerX = x + (rotation ? 0 : 1 - part);
+            const centerZ = z + (rotation ? 1 - part : 0);
+            const tint = .86 + ((Math.imul(centerX,13) ^ Math.imul(centerZ,31)) & 3) * .08;
+            this.pushModel(opaque,urbanModels['wreck_' + WRECK_PARTS[part]],x,y,z,rotation,tint);
+            continue;
+          }
+
           let parts = BLOCK_MODELS[info.customMesh];
           if (info.isDoor) {
             const wallAlongX =
@@ -917,23 +997,8 @@ export class VoxelWorld {
             continue;
           }
 
-          if (b === BLOCK.GLASS && this.generatorVersion >= 2) {
-            const alongX = Number(this.isSolid(x - 1, y, z)) + Number(this.isSolid(x + 1, y, z));
-            const alongZ = Number(this.isSolid(x, y, z - 1)) + Number(this.isSolid(x, y, z + 1));
-            if (alongX !== alongZ) {
-              if (alongX > alongZ) {
-                this.pushBox(glass, x, y + 0.08, z + 0.48, x + 1, y + 1, z + 0.52, 18, 0.97);
-                this.pushBox(opaque, x, y, z + 0.18, x + 1, y + 0.10, z + 0.82, 27, 0.92);
-              } else {
-                this.pushBox(glass, x + 0.48, y + 0.08, z, x + 0.52, y + 1, z + 1, 18, 0.97);
-                this.pushBox(opaque, x + 0.18, y, z, x + 0.82, y + 0.10, z + 1, 27, 0.92);
-              }
-              continue;
-            }
-          }
-
-          const target = b === BLOCK.GLASS ? glass : opaque;
-          const tone = b === BLOCK.GLASS ? 1 : 0.96 + ((Math.imul(x, 37) ^ Math.imul(y, 59) ^ Math.imul(z, 73)) & 7) * 0.01;
+          const target = opaque;
+          const tone = 0.96 + ((Math.imul(x, 37) ^ Math.imul(y, 59) ^ Math.imul(z, 73)) & 7) * 0.01;
 
           for (const face of FACES) {
             const nx = x + face.dir[0];
@@ -943,7 +1008,6 @@ export class VoxelWorld {
             const nInfo = BLOCK_INFO[nb];
 
             if (nb !== BLOCK.AIR && nInfo && !nInfo.transparent) continue;
-            if (b === BLOCK.GLASS && nb === BLOCK.GLASS) continue;
 
             const tileIdx = info.tile[face.name] ?? info.tile.all ?? 0;
             const u0 = (tileIdx % ATLAS_TILES) / ATLAS_TILES + 0.0005;
@@ -965,7 +1029,7 @@ export class VoxelWorld {
 
               // Minecraft-style per-vertex smooth Ambient Occlusion (0 FPS cost!)
               let ao = 1.0;
-              if (b !== BLOCK.GLASS) {
+              {
                 const sx = c[0] ? 1 : -1;
                 const sy = c[1] ? 1 : -1;
                 const sz = c[2] ? 1 : -1;
@@ -1048,6 +1112,23 @@ export class VoxelWorld {
       const blockId = this.getBlock(x, y, z);
       if (blockId === BLOCK.AIR || (solidOnly && !BLOCK_INFO[blockId]?.solid)) return null;
       if (skipFoliage && (blockId === BLOCK.JUNGLE_BUSH || blockId === BLOCK.VINES)) return null;
+      if (!solidOnly && (blockId === BLOCK.VINES || blockId === BLOCK.GLASS)) {
+        const bounds = this.propBounds(x,y,z,blockId);
+        let entry = distance, exit = maxDist;
+        for (let axis = 0; axis < 3; axis++) {
+          if (step[axis] === 0) {
+            if (point[axis] < bounds[axis] || point[axis] > bounds[axis+3]) return null;
+            continue;
+          }
+          const a = (bounds[axis]-point[axis])/vector[axis];
+          const b = (bounds[axis+3]-point[axis])/vector[axis];
+          const near = Math.min(a,b);
+          exit = Math.min(exit,Math.max(a,b));
+          if (near > entry) { entry = near; normalAxis = axis; }
+          if (entry > exit + epsilon) return null;
+        }
+        distance = entry;
+      }
       return {
         x, y, z, blockId, dist: distance,
         nx: normalAxis === 0 ? -step[0] : 0,
