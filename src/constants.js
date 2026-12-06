@@ -24,6 +24,29 @@ export const BLOCK = {
   DOOR_TOP_CLOSED: 21,
   DOOR_TOP_OPEN: 22,
   BED: 23,
+  SIDEWALK: 24,
+  CROSSWALK_X: 25,
+  CROSSWALK_Z: 26,
+  LAMP_POST: 27,
+  STREETLIGHT: 28,
+  BENCH: 29,
+  DUMPSTER: 30,
+  CAR_HOOD_X: 31,
+  CAR_CABIN_X: 32,
+  CAR_TRUNK_X: 33,
+  CAR_HOOD_Z: 34,
+  CAR_CABIN_Z: 35,
+  CAR_TRUNK_Z: 36,
+  AWNING_X: 37,
+  AWNING_Z: 38,
+  SHELF: 39,
+};
+
+const pavement = {
+  solid: true, transparent: false, hardness: 1.6, stone: true, dropItem: 'stone', dropCount: 1,
+};
+const cityProp = {
+  solid: true, transparent: true, hardness: 1.4, metal: true, dropItem: 'metal', dropCount: 1,
 };
 
 export const BLOCK_INFO = {
@@ -38,9 +61,9 @@ export const BLOCK_INFO = {
   [BLOCK.WOOD_LOG]: { name: 'Дубовое бревно', solid: true, transparent: false, hardness: 1.1, wood: true, dropItem: 'wood', dropCount: 1, tile: { top: 9, side: 8, bottom: 9 } },
   [BLOCK.LEAVES_DEAD]: { name: 'Листва', solid: true, transparent: true, hardness: 0.35, dropItem: 'cloth', dropCount: 1, dropChance: 0.45, tile: { all: 10 } },
   [BLOCK.PLANKS]: { name: 'Доски', solid: true, transparent: false, hardness: 0.9, wood: true, dropItem: 'planks', dropCount: 1, tile: { all: 11 } },
-  [BLOCK.BARRICADE]: { name: 'Баррикада', solid: true, transparent: false, hardness: 3.0, zombieHits: 8, wood: true, repairable: true, dropItem: 'barricade', dropCount: 1, tile: { all: 12 } },
+  [BLOCK.BARRICADE]: { name: 'Баррикада', solid: true, transparent: true, hardness: 3.0, zombieHits: 8, wood: true, repairable: true, dropItem: 'barricade', dropCount: 1, tile: { all: 12 }, customMesh: 'barricade' },
   [BLOCK.METAL]: { name: 'Металлолом', solid: true, transparent: false, hardness: 2.1, stone: true, metal: true, dropItem: 'metal', dropCount: 1, tile: { all: 13 } },
-  [BLOCK.CRATE]: { name: 'Ящик с припасами', solid: true, transparent: false, hardness: 0.85, wood: true, isCrate: true, tile: { all: 14 } },
+  [BLOCK.CRATE]: { name: 'Ящик с припасами', solid: true, transparent: true, hardness: 0.85, wood: true, isCrate: true, tile: { all: 14 }, customMesh: 'crate' },
   [BLOCK.TORCH]: { name: 'Факел', solid: false, transparent: true, hardness: 0.15, light: true, lightColor: 0xffaa44, lightDist: 10, dropItem: 'torch', dropCount: 1, tile: { all: 15 }, customMesh: 'torch' },
   [BLOCK.CAMPFIRE]: { name: 'Костёр', solid: false, transparent: true, hardness: 0.6, light: true, lightColor: 0xff7722, lightDist: 16, dropItem: 'campfire', dropCount: 1, tile: { all: 16 }, customMesh: 'campfire' },
   [BLOCK.DOOR_CLOSED]: { name: 'Дверь', solid: true, transparent: true, hardness: 1.4, zombieHits: 6, wood: true, repairable: true, isDoor: true, doorHalf: 'bottom', dropItem: 'door', dropCount: 1, tile: { all: 17 }, customMesh: 'door_closed' },
@@ -48,9 +71,25 @@ export const BLOCK_INFO = {
   [BLOCK.DOOR_TOP_CLOSED]: { name: 'Дверь', solid: true, transparent: true, hardness: 1.4, zombieHits: 6, wood: true, repairable: true, isDoor: true, doorHalf: 'top', dropItem: 'door', dropCount: 1, tile: { all: 21 }, customMesh: 'door_top_closed' },
   [BLOCK.DOOR_TOP_OPEN]: { name: 'Дверь (открыта)', solid: false, transparent: true, hardness: 1.4, wood: true, repairable: true, isDoor: true, doorHalf: 'top', dropItem: 'door', dropCount: 1, tile: { all: 21 }, customMesh: 'door_top_open' },
   [BLOCK.GLASS]: { name: 'Стекло', solid: true, transparent: true, hardness: 0.35, dropItem: null, tile: { all: 18 } },
-  [BLOCK.CAR_BODY]: { name: 'Обломок машины', solid: true, transparent: false, hardness: 2.0, stone: true, metal: true, dropItem: 'metal', dropCount: 2, tile: { all: 19 } },
+  [BLOCK.CAR_BODY]: { name: 'Обломок машины', solid: true, transparent: true, hardness: 2.0, stone: true, metal: true, dropItem: 'metal', dropCount: 2, tile: { all: 19 }, customMesh: 'wreck' },
   [BLOCK.BEDROCK]: { name: 'Коренная порода', solid: true, transparent: false, hardness: Infinity, dropItem: null, tile: { all: 20 } },
   [BLOCK.BED]: { name: 'Спальник / Кровать', solid: true, transparent: true, hardness: 0.5, isBed: true, dropItem: 'bed', dropCount: 1, tile: { all: 22 }, customMesh: 'bed' },
+  [BLOCK.SIDEWALK]: { ...pavement, name: 'Тротуарная плитка', tile: { all: 24 } },
+  [BLOCK.CROSSWALK_X]: { ...pavement, name: 'Пешеходный переход', tile: { top: 25, all: 3 } },
+  [BLOCK.CROSSWALK_Z]: { ...pavement, name: 'Пешеходный переход', tile: { top: 26, all: 3 } },
+  [BLOCK.LAMP_POST]: { ...cityProp, name: 'Опора фонаря', tile: { all: 27 }, customMesh: 'lamp_post' },
+  [BLOCK.STREETLIGHT]: { ...cityProp, solid: false, name: 'Уличный фонарь', light: true, lightColor: 0xffd7a2, lightDist: 15, tile: { all: 27 }, customMesh: 'streetlight' },
+  [BLOCK.BENCH]: { ...cityProp, name: 'Скамейка', wood: true, metal: false, dropItem: 'planks', tile: { all: 11 }, customMesh: 'bench' },
+  [BLOCK.DUMPSTER]: { ...cityProp, name: 'Мусорный контейнер', tile: { all: 28 }, customMesh: 'dumpster' },
+  [BLOCK.CAR_HOOD_X]: { ...cityProp, name: 'Капот машины', tile: { all: 19 }, customMesh: 'car_hood_x' },
+  [BLOCK.CAR_CABIN_X]: { ...cityProp, name: 'Салон машины', tile: { all: 19 }, customMesh: 'car_cabin_x' },
+  [BLOCK.CAR_TRUNK_X]: { ...cityProp, name: 'Багажник машины', tile: { all: 19 }, customMesh: 'car_trunk_x' },
+  [BLOCK.CAR_HOOD_Z]: { ...cityProp, name: 'Капот машины', tile: { all: 19 }, customMesh: 'car_hood_z' },
+  [BLOCK.CAR_CABIN_Z]: { ...cityProp, name: 'Салон машины', tile: { all: 19 }, customMesh: 'car_cabin_z' },
+  [BLOCK.CAR_TRUNK_Z]: { ...cityProp, name: 'Багажник машины', tile: { all: 19 }, customMesh: 'car_trunk_z' },
+  [BLOCK.AWNING_X]: { ...cityProp, solid: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_x' },
+  [BLOCK.AWNING_Z]: { ...cityProp, solid: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_z' },
+  [BLOCK.SHELF]: { ...cityProp, name: 'Стеллаж', tile: { all: 27 }, customMesh: 'shelf' },
 };
 
 // Weather definitions with distinct damage & environmental hazards!

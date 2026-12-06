@@ -1,6 +1,27 @@
 import * as THREE from 'three';
-import { BLOCK, BLOCK_INFO } from './constants.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { BLOCK_INFO } from './constants.js';
 import { ATLAS_TILES, TILE_PX } from './textures.js';
+import { BLOCK_MODELS, doorModel } from './block-models.js';
+
+const GLOVE = 0x855f46;
+const SLEEVE = 0x36474c;
+const TILE_COLORS = {
+  5: 0x777d7a, 8: 0x735335, 11: 0x9d744b, 12: 0x876044, 15: 0xe9a337,
+  16: 0xe88428, 17: 0x815334, 21: 0xa0784e, 22: 0xb64235, 23: 0xcac3ad, 27: 0x515553, 30: 0x333734,
+};
+
+const EQUIPMENT_DETAILS = {
+  axe: [[0.077, 0.10, 0.08, 0, 0.30, 0, 0x672d25], [0.066, 0.035, 0.066, 0, -0.07, 0, 0xa59b72]],
+  pickaxe: [[0.074, 0.14, 0.074, 0, 0.30, 0, 0x58666c], [0.065, 0.19, 0.065, 0, -0.13, 0, 0x393a31]],
+  shovel: [[0.034, 0.18, 0.015, 0, 0.36, 0.015, 0x899599], [0.075, 0.055, 0.075, 0, -0.21, 0, 0x414847]],
+  crowbar: [[0.055, 0.17, 0.055, 0, -0.06, 0, 0x783635], [0.031, 0.12, 0.015, 0, 0.13, 0.025, 0xdb6a52]],
+  hammer: [[0.065, 0.16, 0.061, 0, -0.13, 0, 0x40382e], [0.065, 0.028, 0.094, 0, 0.255, 0.03, 0x3f484d]],
+  knife: [[0.025, 0.17, 0.054, 0.008, 0.22, -0.005, 0x9ba8b1], [0.055, 0.035, 0.064, 0, -0.115, 0, 0x666452]],
+  pistol: [[0.093, 0.022, 0.18, 0, 0.002, -0.08, 0x252b2e], [0.093, 0.014, 0.07, 0, 0.058, 0.05, 0x777e78]],
+  shotgun: [[0.091, 0.084, 0.028, 0, -0.01, -0.20, 0x563923], [0.093, 0.080, 0.028, 0, -0.01, -0.29, 0x563923]],
+  rifle: [[0.086, 0.092, 0.028, 0, 0.02, -0.19, 0x603e29], [0.085, 0.093, 0.025, 0, 0.02, -0.32, 0x603e29]],
+};
 
 // True 3D Minecraft-style First-Person ViewModel (rendered in its own depth-cleared pass so it NEVER clips walls!)
 export class ViewModel3D {
@@ -27,6 +48,8 @@ export class ViewModel3D {
     this.currentId = '__init__';
     this.equipT = 0; // Minecraft slot-switch equip rise animation
     this.modelCache = new Map();
+    this.dropGeometry = new Map();
+    this.dropMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.muzzleMesh = null;
     this.activeGroup = null;
   }
@@ -48,6 +71,7 @@ export class ViewModel3D {
         ? new THREE.MeshLambertMaterial({ color: colorOrMat })
         : colorOrMat;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    if (colorOrMat === GLOVE || colorOrMat === SLEEVE) mesh.userData.viewOnly = true;
     mesh.position.set(x, y, z);
     if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
     parent.add(mesh);
@@ -68,7 +92,9 @@ export class ViewModel3D {
     tex.minFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
     tex.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.4 });
+    const material = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.4 });
+    material.userData.dropColor = TILE_COLORS[tileIdx] ?? 0x746e5e;
+    return material;
   }
 
   makeMuzzleFlash(x, y, z, scale = 1.0) {
@@ -82,8 +108,112 @@ export class ViewModel3D {
     this.addBox(g, 0.06 * scale, 0.24 * scale, 0.06 * scale, 0, 0, 0, outerMat);
     this.addBox(g, 0.09 * scale, 0.09 * scale, 0.09 * scale, 0, 0, -0.01, innerMat);
     this.addBox(g, 0.05 * scale, 0.05 * scale, 0.10 * scale, 0, 0, -0.02, coreMat);
+    g.traverse((part) => { part.userData.viewOnly = true; });
     g.visible = false;
     return g;
+  }
+
+  addCylinder(parent, radius, height, y, color, topRadius = radius) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(topRadius, radius, height, 8),
+      new THREE.MeshLambertMaterial({ color }));
+    mesh.position.y = y;
+    parent.add(mesh);
+  }
+
+  buildSupply(item) {
+    const group = new THREE.Group();
+    group.position.set(0.42, -0.33, -0.62);
+    group.rotation.set(0.21, -0.32, 0.09);
+    const box = (...dimensions) => this.addBox(group, ...dimensions);
+    if (item.id === 'water' || item.id === 'dirty_water') {
+      const clean = item.id === 'water';
+      this.addCylinder(group, 0.083, 0.23, -0.03, clean ? 0x5e98a7 : 0x797957);
+      this.addCylinder(group, 0.083, 0.07, 0.117, clean ? 0x91c3cb : 0xa4a187, 0.042);
+      this.addCylinder(group, 0.047, 0.045, 0.17, clean ? 0x285763 : 0x72552e);
+      this.addCylinder(group, 0.086, 0.062, -0.040, clean ? 0xe0e0c7 : 0x99865a);
+    } else if (item.id === 'canned_food' || item.id === 'cooked_food') {
+      const stew = item.id === 'cooked_food';
+      this.addCylinder(group, 0.104, 0.17, 0, stew ? 0x8a6946 : 0xa37c42, stew ? 0.13 : 0.104);
+      this.addCylinder(group, stew ? 0.132 : 0.108, 0.022, 0.09, stew ? 0xbc9565 : 0xb8bdb4);
+      this.addCylinder(group, 0.108, 0.016, -0.086, 0x8c8e82);
+      box(0.045, 0.008, 0.034, 0.026, 0.105, 0, stew ? 0x7f5330 : 0x686d66);
+      if (stew) box(0.10, 0.024, 0.048, 0.145, 0.06, 0, 0x6f5b43);
+      else this.addCylinder(group, 0.108, 0.080, 0, 0xa04436);
+    } else if (item.id === 'antibiotics' || item.id === 'pills') {
+      this.addCylinder(group, 0.073, 0.17, -0.02, item.id === 'antibiotics' ? 0x597654 : 0x9a6740);
+      this.addCylinder(group, 0.075, 0.063, -0.018, 0xd1caaf);
+      this.addCylinder(group, 0.077, 0.054, 0.094, 0xb9b9a5);
+    } else if (item.id === 'bandage') {
+      box(0.24, 0.17, 0.11, 0, 0, 0, 0xc6c6ad);
+      box(0.24, 0.036, 0.12, 0, -0.07, 0, 0x777a66);
+      box(0.035, 0.11, 0.118, 0, 0.013, 0, 0xa54135);
+      box(0.11, 0.035, 0.12, 0, 0.013, 0, 0xa54135);
+    } else if (item.id === 'book') {
+      box(0.21, 0.24, 0.062, 0, 0, 0, 0x555c55);
+      box(0.185, 0.218, 0.065, 0.009, 0, 0, 0xc6b78e);
+      box(0.215, 0.244, 0.012, 0, 0, 0.039, 0x5b6c62);
+      box(0.025, 0.244, 0.085, -0.095, 0, 0, 0x434944);
+      box(0.103, 0.048, 0.013, 0.012, 0.055, 0.041, 0x9d9a72);
+    } else if (item.id === 'cloth' || item.id === 'splint') {
+      if (item.id === 'cloth') {
+        box(0.23, 0.08, 0.17, 0, 0, 0, 0xb6aa8d);
+        box(0.20, 0.038, 0.16, 0.018, 0.050, 0, 0xcec2a4);
+      } else {
+        for (const x of [-0.045, 0.045]) box(0.064, 0.34, 0.036, x, 0, 0, 0xa07c55);
+        for (const y of [-0.094, 0.094]) box(0.163, 0.052, 0.054, 0, y, 0, 0xc1b599);
+      }
+    } else if (item.id === 'nails') {
+      for (const [x, tilt] of [[-0.06, -0.18], [0, 0.09], [0.063, 0.24]]) {
+        box(0.024, 0.17, 0.024, x, 0, 0, 0x6f7978, 0, 0, tilt);
+        box(0.049, 0.021, 0.049, x - 0.085 * tilt, 0.084, 0, 0xa4a79a);
+      }
+    } else if (item.id === 'cigarettes') {
+      box(0.14, 0.19, 0.073, 0, 0, 0, 0x934e45);
+      box(0.146, 0.050, 0.075, 0, 0.048, 0, 0xcdc4a7);
+      for (const x of [-0.04, 0, 0.04]) box(0.026, 0.052, 0.026, x, 0.111, 0, 0xc69a5e);
+    } else if (item.id === 'raw_food') {
+      box(0.20, 0.09, 0.18, 0, 0, 0, 0x9a5048);
+      box(0.15, 0.032, 0.14, 0.01, 0.059, 0.01, 0xb47468);
+      box(0.045, 0.13, 0.19, -0.023, 0, 0, 0xc5b999, 0, 0, -0.14);
+    } else {
+      const color = item.id === 'ammo_shotgun' ? 0x984b39 : item.id === 'ammo_rifle' ? 0x5b6546 : 0x77734f;
+      box(0.23, 0.13, 0.17, 0, -0.025, 0, color);
+      box(0.233, 0.034, 0.174, 0, 0.038, 0, 0x383e37);
+      for (const x of [-0.061, 0, 0.061]) box(0.029, 0.031, 0.059, x, 0.064, 0, 0xb69b55);
+    }
+    return group;
+  }
+
+  createDropMesh(item) {
+    if (!item || (item.type === 'block' && !BLOCK_INFO[item.blockId]?.customMesh)) return null;
+    if (!this.dropGeometry.has(item.id)) {
+      const { group } = this.buildModel(item);
+      group.updateMatrixWorld(true);
+      const inverse = group.matrixWorld.clone().invert();
+      const parts = [];
+      group.traverse((mesh) => {
+        if (!mesh.isMesh || mesh.userData.viewOnly) return;
+        const geometry = mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld));
+        const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const color = material.userData.dropColor !== undefined
+          ? new THREE.Color(material.userData.dropColor) : material.color;
+        const vertexColors = new Float32Array(geometry.attributes.position.count * 3);
+        for (let i = 0; i < vertexColors.length; i += 3) color.toArray(vertexColors, i);
+        geometry.setAttribute('color', new THREE.BufferAttribute(vertexColors, 3));
+        parts.push(geometry);
+      });
+      if (!parts.length) return null;
+      const geometry = mergeGeometries(parts);
+      for (const part of parts) part.dispose();
+      if (!geometry) return null;
+      geometry.center();
+      geometry.computeBoundingBox();
+      const size = geometry.boundingBox.getSize(new THREE.Vector3());
+      const scale = 0.44 / Math.max(size.x, size.y, size.z);
+      geometry.scale(scale, scale, scale);
+      this.dropGeometry.set(item.id, geometry);
+    }
+    return new THREE.Mesh(this.dropGeometry.get(item.id), this.dropMaterial);
   }
 
   buildModel(item) {
@@ -94,12 +224,14 @@ export class ViewModel3D {
     let muzzle = null;
 
     if (!item) {
-      // Classic Minecraft Steve-style 3D right arm!
+      // Padded glove and rolled jacket cuff.
       const arm = new THREE.Group();
       arm.position.set(0.46, -0.44, -0.68);
       arm.rotation.set(0.32, -0.35, 0.22);
-      this.addBox(arm, 0.18, 0.46, 0.18, 0, 0, 0, 0xc89b74); // forearm skin
-      this.addBox(arm, 0.195, 0.22, 0.195, 0, -0.22, 0, 0x2d6e7a); // classic teal/survivor sleeve
+      this.addBox(arm, 0.18, 0.46, 0.18, 0, 0, 0, GLOVE); // forearm skin
+      this.addBox(arm, 0.195, 0.22, 0.195, 0, -0.22, 0, SLEEVE); // classic teal/survivor sleeve
+      this.addBox(arm, 0.195, 0.070, 0.19, 0, -0.08, 0, 0x586469);
+      this.addBox(arm, 0.154, 0.10, 0.028, 0, 0.15, 0.091, 0xa47f61);
       g.add(arm);
     } else if (item.id === 'axe') {
       // True 3D Minecraft Voxel Fire Axe!
@@ -107,8 +239,8 @@ export class ViewModel3D {
       axe.position.set(0.44, -0.34, -0.66);
       axe.rotation.set(0.12, -0.22, 0.08);
       // Forearm holding handle
-      this.addBox(axe, 0.13, 0.26, 0.13, 0.02, -0.24, 0.10, 0xc89b74, 0.45, 0, 0);
-      this.addBox(axe, 0.145, 0.18, 0.145, 0.02, -0.38, 0.18, 0x2d6e7a, 0.45, 0, 0);
+      this.addBox(axe, 0.13, 0.26, 0.13, 0.02, -0.24, 0.10, GLOVE, 0.45, 0, 0);
+      this.addBox(axe, 0.145, 0.18, 0.145, 0.02, -0.38, 0.18, SLEEVE, 0.45, 0, 0);
       // Wooden shaft + black grip tape
       this.addBox(axe, 0.055, 0.64, 0.055, 0, 0.08, 0, 0x855329);
       this.addBox(axe, 0.064, 0.18, 0.064, 0, -0.14, 0, 0x24262b);
@@ -126,7 +258,7 @@ export class ViewModel3D {
       const p = new THREE.Group();
       p.position.set(0.44, -0.34, -0.66);
       p.rotation.set(0.12, -0.22, 0.08);
-      this.addBox(p, 0.13, 0.24, 0.13, 0.02, -0.24, 0.10, 0xc89b74, 0.45, 0, 0);
+      this.addBox(p, 0.13, 0.24, 0.13, 0.02, -0.24, 0.10, GLOVE, 0.45, 0, 0);
       this.addBox(p, 0.052, 0.64, 0.052, 0, 0.06, 0, 0x855329);
       // Curved iron pick head
       this.addBox(p, 0.065, 0.075, 0.26, 0, 0.36, 0, 0xcfd8e3);
@@ -138,7 +270,7 @@ export class ViewModel3D {
       const s = new THREE.Group();
       s.position.set(0.44, -0.34, -0.66);
       s.rotation.set(0.12, -0.22, 0.08);
-      this.addBox(s, 0.13, 0.24, 0.13, 0.02, -0.24, 0.10, 0xc89b74, 0.45, 0, 0);
+      this.addBox(s, 0.13, 0.24, 0.13, 0.02, -0.24, 0.10, GLOVE, 0.45, 0, 0);
       this.addBox(s, 0.05, 0.60, 0.05, 0, 0.02, 0, 0x855329);
       this.addBox(s, 0.17, 0.20, 0.036, 0, 0.36, -0.01, 0xcfd8e3);
       this.addBox(s, 0.13, 0.06, 0.03, 0, 0.47, -0.01, 0xeef4fa);
@@ -148,7 +280,7 @@ export class ViewModel3D {
       const c = new THREE.Group();
       c.position.set(0.43, -0.34, -0.64);
       c.rotation.set(0.15, -0.24, 0.10);
-      this.addBox(c, 0.13, 0.24, 0.13, 0.02, -0.24, 0.10, 0xc89b74, 0.45, 0, 0);
+      this.addBox(c, 0.13, 0.24, 0.13, 0.02, -0.24, 0.10, GLOVE, 0.45, 0, 0);
       this.addBox(c, 0.048, 0.62, 0.048, 0, 0.06, 0, 0xc92a2a);
       // Curved steel hook on top
       this.addBox(c, 0.046, 0.05, 0.14, 0, 0.38, -0.06, 0xcfd8e3);
@@ -161,7 +293,7 @@ export class ViewModel3D {
       const h = new THREE.Group();
       h.position.set(0.44, -0.34, -0.64);
       h.rotation.set(0.14, -0.22, 0.08);
-      this.addBox(h, 0.13, 0.24, 0.13, 0.02, -0.22, 0.10, 0xc89b74, 0.45, 0, 0);
+      this.addBox(h, 0.13, 0.24, 0.13, 0.02, -0.22, 0.10, GLOVE, 0.45, 0, 0);
       this.addBox(h, 0.052, 0.52, 0.052, 0, 0.04, 0, 0x996533);
       this.addBox(h, 0.085, 0.085, 0.22, 0, 0.30, -0.02, 0x6f7885);
       this.addBox(h, 0.075, 0.075, 0.05, 0, 0.30, -0.14, 0xbcc6d4); // hammer face
@@ -172,7 +304,7 @@ export class ViewModel3D {
       const k = new THREE.Group();
       k.position.set(0.42, -0.34, -0.60);
       k.rotation.set(0.18, -0.28, 0.10);
-      this.addBox(k, 0.13, 0.22, 0.13, 0.02, -0.18, 0.10, 0xc89b74, 0.45, 0, 0);
+      this.addBox(k, 0.13, 0.22, 0.13, 0.02, -0.18, 0.10, GLOVE, 0.45, 0, 0);
       this.addBox(k, 0.048, 0.18, 0.058, 0, -0.02, 0, 0x26292e);
       this.addBox(k, 0.085, 0.028, 0.095, 0, 0.08, 0, 0x7b838f); // crossguard
       this.addBox(k, 0.022, 0.28, 0.068, 0, 0.23, -0.01, 0xdce5f0); // sharp blade
@@ -197,8 +329,8 @@ export class ViewModel3D {
       this.addBox(gun, 0.072, 0.20, 0.105, 0, -0.09, 0.06, 0x23262c, 0.22, 0, 0);
       this.addBox(gun, 0.026, 0.055, 0.09, 0, -0.03, -0.04, 0x23262c);
       // Blocky hands holding pistol
-      this.addBox(gun, 0.12, 0.13, 0.13, 0, -0.10, 0.08, 0xc89b74);
-      this.addBox(gun, 0.135, 0.135, 0.24, 0.06, -0.18, 0.24, 0x2d6e7a, 0.25, -0.2, 0);
+      this.addBox(gun, 0.12, 0.13, 0.13, 0, -0.10, 0.08, GLOVE);
+      this.addBox(gun, 0.135, 0.135, 0.24, 0.06, -0.18, 0.24, SLEEVE, 0.25, -0.2, 0);
       muzzle = this.makeMuzzleFlash(0, 0.05, -0.34, 0.85);
       gun.add(muzzle);
       g.add(gun);
@@ -219,8 +351,8 @@ export class ViewModel3D {
       this.addBox(gun, 0.088, 0.075, 0.22, 0, -0.01, -0.26, 0x8a5427);
       this.addBox(gun, 0.082, 0.11, 0.28, 0, -0.04, 0.28, 0x73441e, -0.15, 0, 0);
       // Supporting hands
-      this.addBox(gun, 0.11, 0.11, 0.12, -0.02, -0.06, -0.24, 0xc89b74);
-      this.addBox(gun, 0.11, 0.12, 0.12, 0.02, -0.09, 0.16, 0xc89b74);
+      this.addBox(gun, 0.11, 0.11, 0.12, -0.02, -0.06, -0.24, GLOVE);
+      this.addBox(gun, 0.11, 0.12, 0.12, 0.02, -0.09, 0.16, GLOVE);
       muzzle = this.makeMuzzleFlash(0, 0.055, -0.66, 1.5);
       gun.add(muzzle);
       g.add(gun);
@@ -250,8 +382,8 @@ export class ViewModel3D {
       this.addBox(gun, 0.075, 0.11, 0.26, 0, -0.01, 0.30, 0x854921, -0.08, 0, 0);
       this.addBox(gun, 0.056, 0.14, 0.07, 0, -0.10, 0.11, 0x23262c, 0.25, 0, 0);
       // Hands
-      this.addBox(gun, 0.105, 0.105, 0.11, -0.02, -0.05, -0.26, 0xc89b74);
-      this.addBox(gun, 0.105, 0.11, 0.11, 0.02, -0.10, 0.12, 0xc89b74);
+      this.addBox(gun, 0.105, 0.105, 0.11, -0.02, -0.05, -0.26, GLOVE);
+      this.addBox(gun, 0.105, 0.11, 0.11, 0.02, -0.10, 0.12, GLOVE);
       muzzle = this.makeMuzzleFlash(0, 0.03, -0.74, 1.15);
       gun.add(muzzle);
       g.add(gun);
@@ -264,6 +396,16 @@ export class ViewModel3D {
       this.addBox(t, 0.095, 0.11, 0.095, 0, 0.25, 0, new THREE.MeshBasicMaterial({ color: 0xffaa22 }));
       this.addBox(t, 0.06, 0.06, 0.06, 0, 0.28, 0, new THREE.MeshBasicMaterial({ color: 0xffffaa }));
       g.add(t);
+    } else if (BLOCK_MODELS[BLOCK_INFO[item.blockId]?.customMesh] || item.id === 'door') {
+      const prop = new THREE.Group();
+      prop.position.set(0.43, -0.32, -0.64);
+      prop.rotation.set(0.25, 0.48, 0.12);
+      const parts = item.id === 'door' ? doorModel(false, false, true) : BLOCK_MODELS[BLOCK_INFO[item.blockId].customMesh];
+      for (const [x0, y0, z0, x1, y1, z1, tile] of parts) {
+        this.addBox(prop, (x1 - x0) * 0.38, (y1 - y0) * 0.38, (z1 - z0) * 0.38,
+          (x0 + x1 - 1) * 0.19, (y0 + y1 - 1) * 0.19, (z0 + z1 - 1) * 0.19, this.makeTileMaterial(tile));
+      }
+      g.add(prop);
     } else if (item.type === 'block' && item.blockId && BLOCK_INFO[item.blockId]) {
       // Iconic Minecraft 3D Held Block Cube (rotated 45 deg in bottom right)!
       const info = BLOCK_INFO[item.blockId];
@@ -279,48 +421,12 @@ export class ViewModel3D {
       cube.position.set(0.45, -0.34, -0.68);
       cube.rotation.set(0.22, Math.PI * 0.25, 0.08);
       g.add(cube);
-    } else if (item.id === 'canned_food') {
-      const c = new THREE.Group();
-      c.position.set(0.42, -0.32, -0.62);
-      c.rotation.set(0.2, -0.3, 0.1);
-      this.addBox(c, 0.18, 0.24, 0.18, 0, 0, 0, 0xb0b8c2);
-      this.addBox(c, 0.188, 0.15, 0.188, 0, 0, 0, 0xc73e28);
-      this.addBox(c, 0.194, 0.055, 0.10, 0, 0, 0, 0xf2d06b);
-      g.add(c);
-    } else if (item.id === 'water') {
-      const b = new THREE.Group();
-      b.position.set(0.42, -0.32, -0.62);
-      b.rotation.set(0.18, -0.28, 0.08);
-      this.addBox(b, 0.15, 0.25, 0.15, 0, -0.02, 0, 0x3689d6);
-      this.addBox(b, 0.09, 0.08, 0.09, 0, 0.14, 0, 0xd9e6f2);
-      this.addBox(b, 0.10, 0.035, 0.10, 0, 0.19, 0, 0x1a5394);
-      g.add(b);
-    } else if (item.id === 'bandage') {
-      const m = new THREE.Group();
-      m.position.set(0.42, -0.33, -0.62);
-      m.rotation.set(0.22, -0.45, 0.08);
-      this.addBox(m, 0.28, 0.20, 0.14, 0, 0, 0, 0xe8eaed);
-      this.addBox(m, 0.045, 0.12, 0.15, 0, 0, 0, 0xd92626);
-      this.addBox(m, 0.12, 0.045, 0.15, 0, 0, 0, 0xd92626);
-      g.add(m);
-    } else if (item.id === 'antibiotics' || item.id === 'pills') {
-      const p = new THREE.Group();
-      p.position.set(0.42, -0.32, -0.60);
-      p.rotation.set(0.18, -0.32, 0.08);
-      const bodyCol = item.id === 'antibiotics' ? 0x2ea853 : 0xe8902a;
-      this.addBox(p, 0.15, 0.22, 0.15, 0, -0.02, 0, bodyCol);
-      this.addBox(p, 0.155, 0.09, 0.155, 0, -0.02, 0, 0xf2f5f8);
-      this.addBox(p, 0.12, 0.06, 0.12, 0, 0.12, 0, 0xdfe5ec);
-      g.add(p);
     } else {
-      // Ammo / Cloth generic 3D voxel supply pack
-      const p = new THREE.Group();
-      p.position.set(0.42, -0.34, -0.64);
-      p.rotation.set(0.22, -0.45, 0.08);
-      const col = item.id === 'cloth' ? 0xcbc2a8 : item.id === 'ammo_shotgun' ? 0xb82b2b : 0x5c6b42;
-      this.addBox(p, 0.22, 0.16, 0.16, 0, 0, 0, col);
-      this.addBox(p, 0.23, 0.04, 0.17, 0, 0.03, 0, 0xd9a838);
-      g.add(p);
+      g.add(this.buildSupply(item));
+    }
+
+    if (EQUIPMENT_DETAILS[id]) {
+      for (const detail of EQUIPMENT_DETAILS[id]) this.addBox(g.children[0], ...detail);
     }
 
     const entry = { group: g, muzzle };

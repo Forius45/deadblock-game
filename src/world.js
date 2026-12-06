@@ -6,6 +6,8 @@ import {
   WORLD_SIZE_Y,
 } from './constants.js';
 import { ATLAS_TILES } from './textures.js';
+import { CITY_GENERATOR_VERSION, generateCityChunk } from './city.js';
+import { BLOCK_MODELS, doorModel } from './block-models.js';
 
 const RENDER_RADIUS = 3; // 7x7 = 49 active rendered chunks (~56 blocks radius, matches fog!)
 const DATA_RADIUS = RENDER_RADIUS + 1;
@@ -107,6 +109,7 @@ export class VoxelWorld {
     this.scene = scene;
     this.sizeY = WORLD_SIZE_Y;
     this.seed = 42019;
+    this.generatorVersion = CITY_GENERATOR_VERSION;
 
     // Infinite chunk maps
     this.chunkData = new Map(); // "cx,cz" -> { cx, cz, blocks: Uint8Array, lightKeys: Set<string> }
@@ -145,6 +148,10 @@ export class VoxelWorld {
 
   inBounds(x, y, z) {
     return y >= 0 && y < this.sizeY;
+  }
+
+  hasChunkAt(x, z) {
+    return this.chunkData.has(`${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`);
   }
 
   getBlock(x, y, z) {
@@ -313,9 +320,10 @@ export class VoxelWorld {
     this.lightBlocks.clear();
   }
 
-  generate(seed = 42019, savedDiffs = null, centerX = 8, centerZ = 8) {
+  generate(seed = 42019, savedDiffs = null, centerX = 8, centerZ = 8, generatorVersion = CITY_GENERATOR_VERSION) {
     this.clearAll();
     this.seed = seed;
+    this.generatorVersion = generatorVersion === CITY_GENERATOR_VERSION ? CITY_GENERATOR_VERSION : 1;
 
     // Index saved diffs by chunk for instant lookup during infinite streaming
     if (savedDiffs && typeof savedDiffs === 'object') {
@@ -366,23 +374,15 @@ export class VoxelWorld {
 
     const blocks = new Uint8Array(CHUNK_SIZE * this.sizeY * CHUNK_SIZE);
     const lightKeys = new Set();
-    const rand = mulberry32(chunkSeed(this.seed, cx, cz));
-
     const worldX0 = cx * CHUNK_SIZE;
     const worldZ0 = cz * CHUNK_SIZE;
-    const roadY = 6;
-
-    const isHighwayX = posMod(cx, 6) === 0;
-    const isHighwayZ = posMod(cz, 6) === 0;
-    const nearHighway =
-      posMod(cx - 1, 6) === 0 ||
-      posMod(cx + 1, 6) === 0 ||
-      posMod(cz - 1, 6) === 0 ||
-      posMod(cz + 1, 6) === 0;
 
     const setLocal = (lx, y, lz, b) => {
       if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || y < 0 || y >= this.sizeY) return;
-      blocks[this.localIdx(lx, y, lz)] = b;
+      const index = this.localIdx(lx, y, lz);
+      const wasLight = BLOCK_INFO[blocks[index]]?.light;
+      blocks[index] = b;
+      if (!wasLight && !BLOCK_INFO[b]?.light) return;
       const key = `${worldX0 + lx},${y},${worldZ0 + lz}`;
       if (BLOCK_INFO[b]?.light) {
         this.lightBlocks.set(key, { x: worldX0 + lx, y, z: worldZ0 + lz, blockId: b });
@@ -397,6 +397,37 @@ export class VoxelWorld {
       if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || y < 0 || y >= this.sizeY) return BLOCK.AIR;
       return blocks[this.localIdx(lx, y, lz)];
     };
+
+    if (this.generatorVersion === CITY_GENERATOR_VERSION) {
+      generateCityChunk(worldX0, worldZ0, setLocal, (x, z) => mulberry32(chunkSeed(this.seed, x, z)));
+    } else {
+      this.generateLegacyChunk(cx, cz, worldX0, worldZ0, setLocal, getLocal);
+    }
+
+    // 6. Reapply any saved player/zombie modifications in this chunk
+    const savedMap = this.modifiedByChunk.get(cKey);
+    if (savedMap) {
+      for (const [key, blockId] of savedMap.entries()) {
+        const [wx, wy, wz] = key.split(',').map(Number);
+        setLocal(wx - worldX0, wy, wz - worldZ0, blockId);
+      }
+    }
+
+    this.chunkData.set(cKey, { cx, cz, blocks, lightKeys });
+  }
+
+  generateLegacyChunk(cx, cz, worldX0, worldZ0, setLocal, getLocal) {
+    const rand = mulberry32(chunkSeed(this.seed, cx, cz));
+
+    const roadY = 6;
+
+    const isHighwayX = posMod(cx, 6) === 0;
+    const isHighwayZ = posMod(cz, 6) === 0;
+    const nearHighway =
+      posMod(cx - 1, 6) === 0 ||
+      posMod(cx + 1, 6) === 0 ||
+      posMod(cz - 1, 6) === 0 ||
+      posMod(cz + 1, 6) === 0;
 
     // 1. Base Terrain + Endless Highway Grid
     for (let lx = 0; lx < CHUNK_SIZE; lx++) {
@@ -665,17 +696,6 @@ export class VoxelWorld {
         }
       }
     }
-
-    // 6. Reapply any saved player/zombie modifications in this chunk
-    const savedMap = this.modifiedByChunk.get(cKey);
-    if (savedMap) {
-      for (const [key, blockId] of savedMap.entries()) {
-        const [wx, wy, wz] = key.split(',').map(Number);
-        setLocal(wx - worldX0, wy, wz - worldZ0, blockId);
-      }
-    }
-
-    this.chunkData.set(cKey, { cx, cz, blocks, lightKeys });
   }
 
   // Called every frame with player position: streams nearby chunks & unloads far chunks cleanly!
@@ -815,76 +835,37 @@ export class VoxelWorld {
           if (!info) continue;
           const x = worldX0 + lx;
 
-          if (info.customMesh === 'torch') {
-            this.pushBox(opaque, x + 0.42, y, z + 0.42, x + 0.58, y + 0.62, z + 0.58, 11, 0.9);
-            this.pushBox(opaque, x + 0.38, y + 0.62, z + 0.38, x + 0.62, y + 0.86, z + 0.62, 16, 1.35);
-            continue;
-          }
-          if (info.customMesh === 'campfire') {
-            // Detailed 3D Minecraft Campfire: ring of 8 cobblestones + 4 crossed logs + glowing ember bed + 3-layer flame!
-            const rocks = [
-              [0.06, 0.36], [0.06, 0.56], [0.80, 0.36], [0.80, 0.56],
-              [0.36, 0.06], [0.56, 0.06], [0.36, 0.80], [0.56, 0.80],
-            ];
-            for (const [rx, rz] of rocks) {
-              this.pushBox(opaque, x + rx, y, z + rz, x + rx + 0.14, y + 0.14, z + rz + 0.14, 5, 0.82);
-            }
-            // Ash & glowing ember core
-            this.pushBox(opaque, x + 0.22, y, z + 0.22, x + 0.78, y + 0.12, z + 0.78, 16, 1.15);
-            // 4 stacked crossed oak logs
-            this.pushBox(opaque, x + 0.14, y + 0.04, z + 0.24, x + 0.86, y + 0.22, z + 0.42, 8, 0.86);
-            this.pushBox(opaque, x + 0.14, y + 0.04, z + 0.58, x + 0.86, y + 0.22, z + 0.76, 8, 0.86);
-            this.pushBox(opaque, x + 0.24, y + 0.16, z + 0.14, x + 0.42, y + 0.34, z + 0.86, 8, 0.90);
-            this.pushBox(opaque, x + 0.58, y + 0.16, z + 0.14, x + 0.76, y + 0.34, z + 0.86, 8, 0.90);
-            // Multi-layered glowing 3D pixel flames
-            this.pushBox(opaque, x + 0.26, y + 0.24, z + 0.26, x + 0.74, y + 0.56, z + 0.74, 16, 1.40);
-            this.pushBox(opaque, x + 0.34, y + 0.46, z + 0.34, x + 0.66, y + 0.76, z + 0.66, 16, 1.55);
-            this.pushBox(opaque, x + 0.42, y + 0.68, z + 0.42, x + 0.58, y + 0.90, z + 0.58, 15, 1.65);
-            continue;
-          }
-          if (info.customMesh === 'bed') {
-            // Detailed 3D Minecraft Bed: 4 carved oak legs + oak headboard/footboard + quilted mattress + raised 3D white pillow!
-            // 4 legs
-            this.pushBox(opaque, x + 0.04, y, z + 0.04, x + 0.18, y + 0.20, z + 0.18, 8, 0.82);
-            this.pushBox(opaque, x + 0.82, y, z + 0.04, x + 0.96, y + 0.20, z + 0.18, 8, 0.82);
-            this.pushBox(opaque, x + 0.04, y, z + 0.82, x + 0.18, y + 0.20, z + 0.96, 8, 0.82);
-            this.pushBox(opaque, x + 0.82, y, z + 0.82, x + 0.96, y + 0.20, z + 0.96, 8, 0.82);
-            // Wooden frame base
-            this.pushBox(opaque, x + 0.04, y + 0.18, z + 0.04, x + 0.96, y + 0.30, z + 0.96, 11, 0.90);
-            // Raised oak headboard & low footboard
-            this.pushBox(opaque, x + 0.04, y + 0.20, z + 0.02, x + 0.96, y + 0.78, z + 0.12, 8, 0.92);
-            this.pushBox(opaque, x + 0.04, y + 0.20, z + 0.88, x + 0.96, y + 0.48, z + 0.98, 8, 0.88);
-            // Plush red quilted blanket mattress
-            this.pushBox(opaque, x + 0.08, y + 0.30, z + 0.12, x + 0.92, y + 0.50, z + 0.88, 22, 1.02);
-            // Fluffy raised 3D white linen pillow at head end
-            this.pushBox(opaque, x + 0.14, y + 0.48, z + 0.14, x + 0.86, y + 0.63, z + 0.40, 23, 1.05);
-            continue;
-          }
+          let parts = BLOCK_MODELS[info.customMesh];
           if (info.isDoor) {
-            // Auto-align sleek thin 2-block-tall Minecraft Oak Door with surrounding walls!
             const wallAlongX =
               (this.isSolid(x - 1, y, z) && !BLOCK_INFO[this.getBlock(x - 1, y, z)]?.isDoor) ||
               (this.isSolid(x + 1, y, z) && !BLOCK_INFO[this.getBlock(x + 1, y, z)]?.isDoor);
-            const tile = info.doorHalf === 'top' ? 21 : 17;
-            const isOpen = b === BLOCK.DOOR_OPEN || b === BLOCK.DOOR_TOP_OPEN;
-
-            if (wallAlongX) {
-              if (!isOpen) {
-                this.pushBox(opaque, x, y, z + 0.41, x + 1, y + 1, z + 0.59, tile, 0.96);
-              } else {
-                this.pushBox(opaque, x, y, z, x + 0.18, y + 1, z + 1, tile, 0.96);
-              }
-            } else {
-              if (!isOpen) {
-                this.pushBox(opaque, x + 0.41, y, z, x + 0.59, y + 1, z + 1, tile, 0.96);
-              } else {
-                this.pushBox(opaque, x, y, z, x + 1, y + 1, z + 0.18, tile, 0.96);
-              }
+            parts = doorModel(info.doorHalf === 'top', !info.solid, wallAlongX);
+          }
+          if (parts) {
+            for (const [x0, y0, z0, x1, y1, z1, tile, shade] of parts) {
+              this.pushBox(opaque, x + x0, y + y0, z + z0, x + x1, y + y1, z + z1, tile, shade);
             }
             continue;
           }
 
+          if (b === BLOCK.GLASS && this.generatorVersion === CITY_GENERATOR_VERSION) {
+            const alongX = Number(this.isSolid(x - 1, y, z)) + Number(this.isSolid(x + 1, y, z));
+            const alongZ = Number(this.isSolid(x, y, z - 1)) + Number(this.isSolid(x, y, z + 1));
+            if (alongX !== alongZ) {
+              if (alongX > alongZ) {
+                this.pushBox(glass, x, y + 0.08, z + 0.48, x + 1, y + 1, z + 0.52, 18, 0.97);
+                this.pushBox(opaque, x, y, z + 0.18, x + 1, y + 0.10, z + 0.82, 27, 0.92);
+              } else {
+                this.pushBox(glass, x + 0.48, y + 0.08, z, x + 0.52, y + 1, z + 1, 18, 0.97);
+                this.pushBox(opaque, x + 0.18, y, z, x + 0.82, y + 0.10, z + 1, 27, 0.92);
+              }
+              continue;
+            }
+          }
+
           const target = b === BLOCK.GLASS ? glass : opaque;
+          const tone = b === BLOCK.GLASS ? 1 : 0.96 + ((Math.imul(x, 37) ^ Math.imul(y, 59) ^ Math.imul(z, 73)) & 7) * 0.01;
 
           for (const face of FACES) {
             const nx = x + face.dir[0];
@@ -939,7 +920,7 @@ export class VoxelWorld {
                 ao = (s1 && s2) ? 0.56 : 1.0 - (s1 + s2 + cr) * 0.145;
               }
               aos[ci] = ao;
-              const sh = face.shade * ao;
+              const sh = face.shade * ao * tone;
               target.colors.push(sh, sh, sh);
             }
 
@@ -975,61 +956,72 @@ export class VoxelWorld {
     });
   }
 
-  // Exact Voxel DDA Raycast (works at any infinite coordinate!)
   raycast(origin, direction, maxDist = 5.2, solidOnly = false) {
-    let x = Math.floor(origin.x);
-    let y = Math.floor(origin.y);
-    let z = Math.floor(origin.z);
+    const epsilon = 1e-8;
+    const point = [origin.x, origin.y, origin.z];
+    const vector = [direction.x, direction.y, direction.z];
+    const step = vector.map((value) => Math.abs(value) <= epsilon ? 0 : Math.sign(value));
+    if (!step.some(Boolean)) return null;
 
-    const dx = direction.x;
-    const dy = direction.y;
-    const dz = direction.z;
+    const cell = point.map((value, axis) => {
+      const boundary = Math.round(value);
+      if (Math.abs(value - boundary) <= epsilon) return step[axis] < 0 ? boundary - 1 : boundary;
+      return Math.floor(value);
+    });
+    const delta = step.map((sign, axis) => sign ? Math.abs(1 / vector[axis]) : Infinity);
+    const next = step.map((sign, axis) => sign
+      ? Math.max(0, (cell[axis] + (sign > 0 ? 1 : 0) - point[axis]) / vector[axis])
+      : Infinity);
+    const seam = step.reduce((mask, sign, axis) => !sign && Math.abs(point[axis] - cell[axis]) <= epsilon
+      ? mask | (1 << axis)
+      : mask, 0);
 
-    const stepX = dx > 0 ? 1 : -1;
-    const stepY = dy > 0 ? 1 : -1;
-    const stepZ = dz > 0 ? 1 : -1;
-
-    const tDeltaX = dx !== 0 ? Math.abs(1 / dx) : Infinity;
-    const tDeltaY = dy !== 0 ? Math.abs(1 / dy) : Infinity;
-    const tDeltaZ = dz !== 0 ? Math.abs(1 / dz) : Infinity;
-
-    let tMaxX = dx !== 0 ? ((dx > 0 ? x + 1 - origin.x : origin.x - x) * tDeltaX) : Infinity;
-    let tMaxY = dy !== 0 ? ((dy > 0 ? y + 1 - origin.y : origin.y - y) * tDeltaY) : Infinity;
-    let tMaxZ = dz !== 0 ? ((dz > 0 ? z + 1 - origin.z : origin.z - z) * tDeltaZ) : Infinity;
-
-    let nx = 0;
-    let ny = 0;
-    let nz = 0;
-    let dist = 0;
-
-    while (dist <= maxDist) {
-      const b = this.getBlock(x, y, z);
-      if (b !== BLOCK.AIR && (!solidOnly || BLOCK_INFO[b]?.solid)) {
-        return { x, y, z, nx, ny, nz, blockId: b, dist };
+    const probe = (x, y, z, normalAxis, distance) => {
+      const blockId = this.getBlock(x, y, z);
+      if (blockId === BLOCK.AIR || (solidOnly && !BLOCK_INFO[blockId]?.solid)) return null;
+      return {
+        x, y, z, blockId, dist: distance,
+        nx: normalAxis === 0 ? -step[0] : 0,
+        ny: normalAxis === 1 ? -step[1] : 0,
+        nz: normalAxis === 2 ? -step[2] : 0,
+      };
+    };
+    const probeSeam = (x, y, z, normalAxis, distance) => {
+      for (let other = seam; ; other = (other - 1) & seam) {
+        const hit = probe(x - (other & 1), y - ((other >> 1) & 1), z - ((other >> 2) & 1), normalAxis, distance);
+        if (hit || other === 0) return hit;
       }
+    };
 
-      if (tMaxX < tMaxY && tMaxX < tMaxZ) {
-        dist = tMaxX;
-        tMaxX += tDeltaX;
-        x += stepX;
-        nx = -stepX;
-        ny = 0;
-        nz = 0;
-      } else if (tMaxY < tMaxZ) {
-        dist = tMaxY;
-        tMaxY += tDeltaY;
-        y += stepY;
-        nx = 0;
-        ny = -stepY;
-        nz = 0;
-      } else {
-        dist = tMaxZ;
-        tMaxZ += tDeltaZ;
-        z += stepZ;
-        nx = 0;
-        ny = 0;
-        nz = -stepZ;
+    const initial = probeSeam(cell[0], cell[1], cell[2], -1, 0);
+    if (initial) return initial;
+    for (let distance = Math.min(...next); distance <= maxDist; distance = Math.min(...next)) {
+      let crossing = 0;
+      for (let axis = 0; axis < 3; axis++) {
+        if (next[axis] - distance <= epsilon) crossing |= 1 << axis;
       }
+      // At an edge or corner, check every touched cell before stepping diagonally.
+      if ((crossing & (crossing - 1)) !== 0) {
+        for (const mask of [1, 2, 4, 3, 5, 6]) {
+          if ((mask & crossing) !== mask || mask === crossing) continue;
+          const axis = mask & 1 ? 0 : mask & 2 ? 1 : 2;
+          const hit = probeSeam(
+            cell[0] + (mask & 1 ? step[0] : 0),
+            cell[1] + (mask & 2 ? step[1] : 0),
+            cell[2] + (mask & 4 ? step[2] : 0),
+            axis, distance,
+          );
+          if (hit) return hit;
+        }
+      }
+      for (let axis = 0; axis < 3; axis++) {
+        if (!(crossing & (1 << axis))) continue;
+        cell[axis] += step[axis];
+        next[axis] += delta[axis];
+      }
+      const axis = crossing & 1 ? 0 : crossing & 2 ? 1 : 2;
+      const hit = probeSeam(cell[0], cell[1], cell[2], axis, distance);
+      if (hit) return hit;
     }
     return null;
   }

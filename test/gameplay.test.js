@@ -7,6 +7,8 @@ import { INVENTORY_SIZE, Inventory } from '../src/inventory.js';
 import { VoxelWorld } from '../src/world.js';
 import { ZombieManager } from '../src/zombies.js';
 import { ZomboidState } from '../src/zomboid.js';
+import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND } from '../src/city.js';
+import { findZombieRoute } from '../src/zombie-navigation.js';
 
 test('crafting keeps ingredients if there is only space for part of the result', () => {
   const inventory = new Inventory();
@@ -177,4 +179,128 @@ test('the active helicopter event keeps its remaining time after a save', () => 
   restored.deserialize(state.serialize());
   assert.equal(restored.helicopterTriggered, true);
   assert.equal(restored.helicopterActiveTimer, 30);
+});
+
+test('a ray crossing a diagonal seam hits the first wall even when the next cell is empty', () => {
+  const { world } = makeWorld();
+  world.setBlock(8, 8, 7, BLOCK.STONE);
+  const origin = new THREE.Vector3(7.5, 8.5, 7.5);
+  const direction = new THREE.Vector3(1, 0, 1).normalize();
+  for (const solidOnly of [true, false]) {
+    const hit = world.raycast(origin, direction, 4, solidOnly);
+    assert.deepEqual([hit.x, hit.y, hit.z, hit.nx], [8, 8, 7, -1]);
+    assert.ok(Math.abs(hit.dist - Math.SQRT1_2) < 1e-8);
+  }
+  world.setBlock(8, 8, 7, BLOCK.AIR);
+  assert.equal(world.raycast(origin, direction, 4, true), null);
+});
+
+test('a ray along a voxel face sees solids on either side of the seam', () => {
+  const { world } = makeWorld();
+  const origin = new THREE.Vector3(8, 8.5, 7.5);
+  const direction = new THREE.Vector3(0, 0, 1);
+  for (const x of [7, 8]) {
+    world.setBlock(x, 8, 8, BLOCK.STONE);
+    const hit = world.raycast(origin, direction, 4, true);
+    assert.deepEqual([hit.x, hit.y, hit.z, hit.nz], [x, 8, 8, -1]);
+    world.setBlock(x, 8, 8, BLOCK.AIR);
+  }
+  assert.equal(world.raycast(origin, direction, 4, true), null);
+});
+
+test('city chunks join the same street grid and generate the same lots regardless of load order', () => {
+  const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  const other = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  for (const [x, z] of [[0, 0], [0, 1], [1, 1], [2, 1]]) world.generateChunkData(x, z);
+  for (const [x, z] of [[2, 1], [1, 1], [0, 1], [0, 0]]) other.generateChunkData(x, z);
+  for (const [key, chunk] of world.chunkData) assert.deepEqual(chunk.blocks, other.chunkData.get(key).blocks);
+
+  assert.equal(world.getBlock(8, CITY_GROUND, 11), BLOCK.ASPHALT);
+  assert.equal(world.getBlock(8, CITY_GROUND, 12), BLOCK.CROSSWALK_X);
+  assert.equal(world.getBlock(4, CITY_GROUND, 15), BLOCK.SIDEWALK);
+  for (const z of [15, 16, 23, 24, 26, 31]) assert.ok(
+    [BLOCK.ASPHALT, BLOCK.ASPHALT_LINE, BLOCK.CROSSWALK_X].includes(world.getBlock(8, CITY_GROUND, z)),
+  );
+  assert.equal(world.getBlock(CITY_BASE.x, CITY_GROUND + 1, CITY_BASE.z), BLOCK.CAMPFIRE);
+  for (const chunk of world.chunkData.values()) {
+    assert.ok(chunk.blocks.some((cell) => cell === BLOCK.DOOR_CLOSED || cell === BLOCK.SIDEWALK));
+  }
+  assert.ok(world.getSurfaceY(30, 30) > CITY_GROUND + 4);
+});
+
+test('legacy saves preserve the original layout while city saves replay edited blocks', () => {
+  const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  world.updateAround = () => world.generateChunkData(0, 0);
+  world.generate(42019, { '5,7,5': BLOCK.BARRICADE }, 8.5, 8.5, 1);
+  assert.equal(world.generatorVersion, 1);
+  assert.equal(world.getBlock(5, 7, 5), BLOCK.BARRICADE);
+  assert.equal(world.getBlock(2, 7, 2), BLOCK.CAMPFIRE);
+  assert.equal(world.getBlock(1, 7, 1), BLOCK.AIR);
+
+  world.generate(42019, { '1,7,1': BLOCK.AIR }, 8.5, 8.5, CITY_GENERATOR_VERSION);
+  assert.equal(world.generatorVersion, CITY_GENERATOR_VERSION);
+  assert.equal(world.getBlock(1, 7, 1), BLOCK.AIR);
+  assert.equal(world.lightBlocks.has('1,7,1'), false);
+});
+
+function makeNavigationWorld() {
+  const { scene, world } = makeWorld();
+  const blocks = world.chunkData.get('0,0').blocks;
+  const set = (x, y, z, id) => { blocks[world.localIdx(x, y, z)] = id; };
+  for (let x = 0; x < CHUNK_SIZE; x++) {
+    for (let z = 0; z < CHUNK_SIZE; z++) set(x, 6, z, BLOCK.STONE);
+  }
+  return { scene, world, set };
+}
+
+test('zombies route around walls and prefer an open entrance over bashing a door', () => {
+  const { world, set } = makeNavigationWorld();
+  for (let z = 2; z < 14; z++) {
+    if (z === 5) continue;
+    for (let y = 7; y < 10; y++) set(8, y, z, BLOCK.BRICK);
+  }
+  set(8, 7, 8, BLOCK.DOOR_CLOSED);
+  set(8, 8, 8, BLOCK.DOOR_TOP_CLOSED);
+  const start = new THREE.Vector3(6.5, 7, 8.5);
+  const target = new THREE.Vector3(10.5, 7, 8.5);
+  const route = findZombieRoute(world, start, target);
+  assert.ok(route.some(({ x, z }) => x === 8.5 && z === 5.5));
+  assert.deepEqual(route.at(-1), { x: 10.5, y: 7, z: 8.5 });
+});
+
+test('zombies keep the heard location when the player moves behind a wall', () => {
+  const { scene, world, set } = makeNavigationWorld();
+  for (let y = 7; y < 10; y++) {
+    for (let z = 4; z <= 12; z++) set(8, y, z, BLOCK.BRICK);
+  }
+  const zombies = makeZombies(scene, world);
+  const zombie = zombies.spawnZombie(6.5, 8.5);
+  const noise = new THREE.Vector3(10.5, 7, 8.5);
+  const player = new THREE.Vector3(11.5, 7, 9.5);
+  zombies.update(0.1, player, false, 1);
+  assert.equal(zombie.seesPlayer, false);
+  assert.equal(zombie.alertTimer, 0);
+  zombies.alertNear(noise, 12);
+  zombies.update(0.1, player, false, 1);
+  assert.equal(zombie.seesPlayer, false);
+  assert.deepEqual(zombie.lastTarget.toArray(), noise.toArray());
+});
+
+test('a pursuing zombie follows the route around a wall in the live update loop', () => {
+  const { scene, world, set } = makeNavigationWorld();
+  for (let z = 2; z < 14; z++) {
+    if (z === 5) continue;
+    for (let y = 7; y < 10; y++) set(8, y, z, BLOCK.BRICK);
+  }
+  const zombies = makeZombies(scene, world);
+  zombies.spawnTimer = 100;
+  const zombie = zombies.spawnZombie(6.5, 8.5);
+  const receiver = new THREE.Vector3(10.5, 7, 8.5);
+  zombies.alertNear(receiver, 15);
+  let attack = false;
+  for (let frame = 0; frame < 240 && !attack; frame++) {
+    zombies.update(0.05, receiver, false, 1, () => { attack = true; });
+  }
+  assert.ok(zombie.group.position.x > 9);
+  assert.ok(attack);
 });

@@ -635,7 +635,7 @@ export function createBlockAtlas() {
     c.fillRect(S - 4, 0, 4, S);
   });
 
-  // 23: Fluffy White Quilted Pillow Linen (for 3D Bed!)
+  // 23: Pale fabric and light lenses
   drawTile(ctx, 23, (c, r, S) => {
     fillGrainTile(c, r, 0xeaeef2, 6, 5, 2);
     c.strokeStyle = '#c2cad4';
@@ -643,6 +643,70 @@ export function createBlockAtlas() {
     c.strokeRect(2, 2, S - 4, S - 4);
     c.fillStyle = '#ffffff';
     c.fillRect(8, 8, S - 16, 10);
+  });
+
+  drawTile(ctx, 24, (c, r, S) => {
+    fillGrainTile(c, r, 0x858782, 14, 11, 2);
+    c.fillStyle = '#5e625f';
+    c.fillRect(0, 0, S, 2);
+    c.fillRect(0, 32, S, 2);
+    c.fillRect(0, 0, 2, 32);
+    c.fillRect(31, 32, 2, 32);
+    c.fillStyle = '#9b9e94';
+    c.fillRect(3, 2, S - 3, 1);
+    c.fillRect(0, 34, S, 1);
+  });
+  for (const [tile, stripeX] of [[25, true], [26, false]]) {
+    drawTile(ctx, tile, (c, r, S) => {
+      fillGrainTile(c, r, 0x414446, 11, 11, 2);
+      c.fillStyle = '#d3d1bd';
+      for (const off of [5, 37]) {
+        if (stripeX) c.fillRect(off, 0, 14, S);
+        else c.fillRect(0, off, S, 14);
+      }
+      for (let i = 0; i < 38; i++) {
+        c.fillStyle = 'rgba(59,60,57,0.34)';
+        c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 1 + Math.floor(r() * 4), 1);
+      }
+    });
+  }
+  drawTile(ctx, 27, (c, r, S) => {
+    fillGrainTile(c, r, 0x4e5451, 9, 13, 2);
+    c.fillStyle = '#6a6b60';
+    c.fillRect(0, 0, S, 3);
+    c.fillRect(0, 0, 3, S);
+    c.fillStyle = '#95654d';
+    for (let i = 0; i < 18; i++) c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 1 + Math.floor(r() * 4), 2);
+  });
+  drawTile(ctx, 28, (c, r, S) => {
+    fillGrainTile(c, r, 0x3d5044, 12, 12, 2);
+    for (let x = 7; x < S; x += 12) {
+      c.fillStyle = '#516253';
+      c.fillRect(x, 4, 3, S - 8);
+      c.fillStyle = '#303f37';
+      c.fillRect(x + 3, 4, 2, S - 8);
+    }
+  });
+  drawTile(ctx, 29, (c, r, S) => {
+    fillGrainTile(c, r, 0x963b33, 13, 12, 2);
+    c.fillStyle = '#c7b398';
+    for (let x = 0; x < S; x += 16) c.fillRect(x, 0, 7, S);
+    c.fillStyle = 'rgba(42,31,23,0.38)';
+    c.fillRect(0, S - 7, S, 7);
+    c.fillRect(0, 3, S, 2);
+  });
+  drawTile(ctx, 30, (c, r, S) => {
+    fillGrainTile(c, r, 0x292b29, 7, 10, 2);
+    c.fillStyle = '#3b3e3b';
+    for (let x = 0; x < S; x += 10) c.fillRect(x, x % 7, 3, S - 8);
+  });
+  drawTile(ctx, 31, (c, r, S) => {
+    fillGrainTile(c, r, 0x425a63, 12, 10, 2);
+    c.fillStyle = '#63808a';
+    c.fillRect(6, 10, S - 10, 5);
+    c.fillRect(11, 15, 5, S - 22);
+    c.fillStyle = 'rgba(20,30,34,0.45)';
+    c.fillRect(0, S - 11, S, 11);
   });
 
   const tex = new THREE.CanvasTexture(canvas);

@@ -13,6 +13,7 @@ import {
   createItemIcons,
 } from './textures.js';
 import { VoxelWorld } from './world.js';
+import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND } from './city.js';
 import { ParticleSystem, ZombieManager } from './zombies.js';
 import { DropManager } from './drops.js';
 import { AtmosphereSystem, renderMinimap } from './atmosphere.js';
@@ -232,9 +233,9 @@ const atlas = createBlockAtlas();
 const itemIcons = createItemIcons(atlas.canvas);
 const world = new VoxelWorld(scene, atlas.texture);
 const particles = new ParticleSystem(scene);
-const dropMgr = new DropManager(scene, world, atlas.canvas, itemIcons);
 const atmosphere = new AtmosphereSystem(scene);
 const viewModel = new ViewModel3D(atlas.canvas);
+const dropMgr = new DropManager(scene, world, atlas.canvas, itemIcons, viewModel);
 const zombieMgr = new ZombieManager(scene, world, particles);
 const inventory = new Inventory();
 const pz = new ZomboidState();
@@ -529,6 +530,7 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   pz.reset(profId, traitArr);
   const seed = Math.floor(Math.random() * 900000) + 10000;
   world.generate(seed, null, 8, 8);
+  baseWaypoint = { ...CITY_BASE };
   inventory.giveStarterKit(pz.getProfession(), pz.hasTrait('smoker'));
 
   player.pos.set(8.5, world.getSurfaceY(8, 8) + 0.1, 8.5);
@@ -541,11 +543,11 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   for (let i = 0; i < 6; i++) {
     const angle = (i / 6) * Math.PI * 2 + 0.4;
     const dist = 20 + Math.random() * 14;
-    zombieMgr.spawnZombie(8.5 + Math.cos(angle) * dist, 8.5 + Math.sin(angle) * dist, false);
+    zombieMgr.spawnZombie(8.5 + Math.cos(angle) * dist, 8.5 + Math.sin(angle) * dist, false, CITY_GROUND + 1);
   }
 
   resumePlay();
-  showToast('День 1: обыщите жёлтые ящики в руинах и укрепите убежище до ночи!');
+  showToast('День 1: проверьте лагерь в сквере по метке на карте. Ищите ящики с припасами в зданиях.');
 }
 
 function continueSavedGame() {
@@ -557,7 +559,7 @@ function continueSavedGame() {
   }
   resetSession();
   const saved = data.player;
-  world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z);
+  world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, data.generatorVersion ?? 1);
   inventory.deserialize(data.inventory);
   dropMgr.restore(data.drops);
   if (data.pz) pz.deserialize(data.pz);
@@ -590,13 +592,14 @@ function continueSavedGame() {
   worldStats.kills = data.worldStats?.kills ?? 0;
   worldStats.blocksMined = data.worldStats?.blocksMined ?? 0;
   worldStats.announcedNight = data.worldStats?.announcedNight ?? worldStats.timeOfDay > 0.72;
-  baseWaypoint = data.baseWaypoint || { x: -8, z: -8 };
+  baseWaypoint = data.baseWaypoint || (world.generatorVersion === CITY_GENERATOR_VERSION ? { ...CITY_BASE } : { x: -8, z: -8 });
 
   // Respawn some nearby zombies across the infinite world
   for (let i = 0; i < 6; i++) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 20 + Math.random() * 16;
-    zombieMgr.spawnZombie(player.pos.x + Math.cos(angle) * dist, player.pos.z + Math.sin(angle) * dist, Math.random() < 0.25);
+    zombieMgr.spawnZombie(player.pos.x + Math.cos(angle) * dist, player.pos.z + Math.sin(angle) * dist,
+      Math.random() < 0.25, world.generatorVersion === CITY_GENERATOR_VERSION ? CITY_GROUND + 1 : player.pos.y);
   }
 
   resumePlay();
@@ -607,6 +610,7 @@ function performSave(silent = false) {
   if (player.hp <= 0) return false;
   const ok = saveGameData({
     seed: world.seed,
+    generatorVersion: world.generatorVersion,
     modifiedBlocks: world.getModifiedBlocksObject(),
     inventory: inventory.serialize(),
     drops: dropMgr.serialize(),
@@ -1153,7 +1157,7 @@ function fireGun(item) {
     dir.normalize();
 
     const blockHit = world.raycast(origin, dir, item.range, true);
-    const maxDist = blockHit ? blockHit.dist : item.range;
+    const maxDist = blockHit ? Math.max(0, blockHit.dist - 0.00001) : item.range;
     const zHit = zombieMgr.raycastHit(origin, dir, maxDist);
 
     let tracerEnd;
@@ -1192,9 +1196,11 @@ function fireGun(item) {
 
 function findMeleeTarget(origin, direction, range) {
   const blockHit = world.raycast(origin, direction, range, true);
-  const groundTolerance = blockHit?.ny === 1 ? 0.25 : 0;
-  const maxDistance = blockHit ? Math.min(range, blockHit.dist + groundTolerance) : range;
-  return zombieMgr.raycastHit(origin, direction, maxDistance);
+  const maxDistance = blockHit ? Math.max(0, blockHit.dist - 0.00001) : range;
+  const hit = zombieMgr.raycastHit(origin, direction, maxDistance);
+  if (!hit) return null;
+  const zombiePos = hit.zombie.group.position;
+  return zombieMgr.hasClearSight(origin, zombiePos, 0, hit.point.y - zombiePos.y) ? hit : null;
 }
 
 function tryMeleeAttack(item, target) {
@@ -1216,6 +1222,7 @@ function tryMeleeAttack(item, target) {
     const kbVec = dir.clone().multiplyScalar(item?.knockback || 1.0);
     zombieMgr.damageZombie(zHit.zombie, finalDmg, zHit.point, kbVec, onZombieKilled);
     gainSkillXp('melee', 7);
+    zombieMgr.rememberTarget(zHit.zombie, player.pos, 9);
     if (!item?.silent) zombieMgr.alertNear(player.pos, 14);
     player.hitmarkerTimer = 0.15;
     return true;
@@ -1310,7 +1317,7 @@ function trySleep(bed = null) {
 
 function breakBlock(x, y, z, blockId) {
   const info = BLOCK_INFO[blockId];
-  if (!info || !Number.isFinite(info.hardness)) return;
+  if (world.getBlock(x, y, z) !== blockId || !info || !Number.isFinite(info.hardness)) return;
 
   if (info.isDoor) {
     world.breakDoorPair(x, y, z);
@@ -1318,6 +1325,7 @@ function breakBlock(x, y, z, blockId) {
     world.setBlock(x, y, z, BLOCK.AIR);
   }
   worldStats.blocksMined++;
+  zombieMgr.alertNear(player.pos, 9);
   sound.blockBreak();
   particles.burst(new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5), 0x8f7958, 12, 3.2);
 
@@ -1403,6 +1411,10 @@ function handleRightClick() {
       showToast('Отойдите из дверного проёма, чтобы закрыть дверь.');
       return;
     }
+    if (willClose && (zombieMgr.occupiesBlock(hit.x, baseY, hit.z) || zombieMgr.occupiesBlock(hit.x, baseY + 1, hit.z))) {
+      showToast('Дверной проём занят.');
+      return;
+    }
 
     world.toggleDoor(hit.x, hit.y, hit.z);
     sound.doorToggle();
@@ -1429,7 +1441,7 @@ function handleRightClick() {
     const pz = hit.z + hit.nz;
     if (!world.inBounds(px, py, pz) || world.getBlock(px, py, pz) !== BLOCK.AIR) return;
     const bInfo = BLOCK_INFO[item.blockId];
-    if (bInfo?.solid && blockOverlapsPlayer(px, py, pz)) return;
+    if (bInfo?.solid && (blockOverlapsPlayer(px, py, pz) || zombieMgr.occupiesBlock(px, py, pz))) return;
 
     // Campfire CANNOT be placed indoors (under a roof!)
     if (item.blockId === BLOCK.CAMPFIRE && world.isUnderRoof(px + 0.5, py, pz + 0.5)) {
@@ -1438,7 +1450,7 @@ function handleRightClick() {
     }
 
     if (item.id === 'door') {
-      if (blockOverlapsPlayer(px, py + 1, pz)) return;
+      if (blockOverlapsPlayer(px, py + 1, pz) || zombieMgr.occupiesBlock(px, py + 1, pz)) return;
       if (!world.placeDoor(px, py, pz)) {
         showToast('Для двери нужно 2 свободных блока по высоте!');
         return;
@@ -1736,6 +1748,7 @@ function updateDayNight(dt) {
   let nearCampfire = false;
 
   for (const lb of world.lightBlocks.values()) {
+    if (lb.blockId === BLOCK.STREETLIGHT && (pz.powerOutageTriggered || dayFactor >= 0.75)) continue;
     const d2 =
       (lb.x + 0.5 - player.pos.x) ** 2 +
       (lb.y + 0.5 - player.pos.y) ** 2 +
@@ -1760,7 +1773,7 @@ function updateDayNight(dt) {
       pl.position.set(lb.x + 0.5, lb.y + 0.85, lb.z + 0.5);
       pl.color.setHex(info.lightColor || 0xff9933);
       pl.distance = info.lightDist || 12;
-      pl.intensity = (lb.blockId === BLOCK.CAMPFIRE ? 2.6 : 1.7) * flicker;
+      pl.intensity = (lb.blockId === BLOCK.CAMPFIRE ? 2.6 : lb.blockId === BLOCK.STREETLIGHT ? 2.8 : 1.7) * flicker;
     } else {
       pl.intensity = 0;
     }
@@ -1809,7 +1822,7 @@ function tick(now) {
     atmosphere.update(dt, player.pos, 1, 0);
     camera.position.set(
       player.pos.x + Math.cos(worldStats.menuAngle) * 20,
-      Math.max(14.5, player.pos.y + 6.5),
+      Math.max(world.generatorVersion === CITY_GENERATOR_VERSION ? 23 : 14.5, player.pos.y + 6.5),
       player.pos.z + Math.sin(worldStats.menuAngle) * 20
     );
     camera.lookAt(player.pos);
@@ -1952,6 +1965,7 @@ function tick(now) {
     if (!player.crouching && player.stepDist >= 2.1) {
       player.stepDist = 0;
       sound.step();
+      zombieMgr.alertNear(player.pos, (sprinting ? 12 : 5) * (1 - pz.getSkillLevel('sneaking') * 0.08));
     }
   } else {
     player.bobPhase = 0;

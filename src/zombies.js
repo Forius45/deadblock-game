@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { bashableBlock, findZombieRoute } from './zombie-navigation.js';
+import { CITY_GENERATOR_VERSION, CITY_GROUND } from './city.js';
 import { BLOCK, BLOCK_INFO } from './constants.js';
 import { createZombieTextures } from './textures.js';
 import { sound } from './audio.js';
@@ -67,16 +69,15 @@ export class ZombieManager {
     this.runnerTex = createZombieTextures('runner');
     this.bruteTex = createZombieTextures('brute');
 
-    // Exact Minecraft Steve/Zombie proportions with clean non-overlapping joints (ZERO Z-fighting!)
-    this.headGeo = new THREE.BoxGeometry(0.48, 0.48, 0.48);
-    this.bodyGeo = new THREE.BoxGeometry(0.48, 0.68, 0.24);
-    this.armGeo = new THREE.BoxGeometry(0.21, 0.68, 0.21);
-    this.armGeo.translate(0, -0.30, 0);
-    this.legGeo = new THREE.BoxGeometry(0.22, 0.68, 0.22);
-    this.legGeo.translate(0, -0.34, 0);
-    this.helmetGeo = new THREE.BoxGeometry(0.56, 0.22, 0.56);
-    this.shoulderGeo = new THREE.BoxGeometry(0.27, 0.20, 0.27);
-    this.armorMat = new THREE.MeshLambertMaterial({ color: 0x333942 });
+    this.partGeometries = new Map();
+    this.modelMaterials = {
+      boots: new THREE.MeshLambertMaterial({ color: 0x282c2b }),
+      belt: new THREE.MeshLambertMaterial({ color: 0x37312c }),
+      armor: new THREE.MeshLambertMaterial({ color: 0x394441 }),
+      trim: new THREE.MeshLambertMaterial({ color: 0x79816b }),
+      tape: new THREE.MeshLambertMaterial({ color: 0xae9051 }),
+      hood: new THREE.MeshLambertMaterial({ color: 0x524443 }),
+    };
 
     // Floating HP bar shared geometry
     this.hpBgGeo = new THREE.PlaneGeometry(0.76, 0.10);
@@ -94,78 +95,99 @@ export class ZombieManager {
     return { skinMat, faceMat, headMats, bodyMat, legMat };
   }
 
-  spawnZombie(x, z, variant = 'walker') {
+  addModelPart(parent, mat, w, h, d, x, y, z, shadow = false) {
+    const key = `${w},${h},${d}`;
+    if (!this.partGeometries.has(key)) this.partGeometries.set(key, new THREE.BoxGeometry(w, h, d));
+    const mesh = new THREE.Mesh(this.partGeometries.get(key), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = shadow;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  makeCharacter(group, mats, variant) {
+    const { boots, belt, armor, trim, tape, hood } = this.modelMaterials;
+    const brute = variant === 'brute';
+    const runner = variant === 'runner';
+    const head = new THREE.Group();
+    head.position.set(0, 1.66, 0.026);
+    group.add(head);
+    this.addModelPart(head, mats.headMats, 0.44, 0.43, 0.43, 0, 0.018, 0, true);
+    this.addModelPart(head, mats.skinMat, 0.33, 0.12, 0.32, 0, -0.17, 0.04);
+    for (const side of [-1, 1]) this.addModelPart(head, mats.skinMat, 0.04, 0.10, 0.105, side * 0.23, 0, -0.01);
+
+    this.addModelPart(group, mats.bodyMat, 0.45, 0.57, 0.26, 0, 1.08, 0, true);
+    this.addModelPart(group, mats.legMat, 0.36, 0.16, 0.23, 0, 0.73, 0);
+    this.addModelPart(group, belt, 0.44, 0.075, 0.28, 0, 0.80, 0);
+    this.addModelPart(group, trim, 0.085, 0.052, 0.035, 0, 0.80, 0.146);
+    if (brute) {
+      this.addModelPart(head, armor, 0.55, 0.20, 0.54, 0, 0.17, -0.024, true);
+      this.addModelPart(head, trim, 0.45, 0.044, 0.054, 0, 0.098, 0.248);
+      this.addModelPart(group, armor, 0.51, 0.42, 0.115, 0, 1.12, 0.151);
+      for (const x of [-0.13, 0, 0.13]) this.addModelPart(group, trim, 0.09, 0.16, 0.045, x, 1.04, 0.215);
+      this.addModelPart(group, tape, 0.15, 0.028, 0.024, 0.01, 1.26, 0.22);
+    } else if (runner) {
+      this.addModelPart(head, hood, 0.49, 0.118, 0.485, 0, 0.176, -0.027);
+      this.addModelPart(head, hood, 0.46, 0.26, 0.095, 0, 0.06, -0.21);
+      const stripe = this.addModelPart(group, tape, 0.071, 0.44, 0.02, -0.10, 1.10, 0.14);
+      stripe.rotation.z = -0.21;
+    } else {
+      this.addModelPart(head, belt, 0.38, 0.059, 0.31, 0.022, 0.228, -0.051);
+      this.addModelPart(group, hood, 0.115, 0.189, 0.035, 0.12, 1.18, 0.146);
+    }
+
+    const arms = [];
+    const legs = [];
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Group();
+      arm.position.set(side * 0.31, 1.35, 0.006);
+      const forearm = new THREE.Group();
+      forearm.position.set(0, -0.29, 0);
+      this.addModelPart(arm, brute ? armor : mats.bodyMat, brute ? 0.25 : 0.19, 0.31, 0.22, 0, -0.12, 0, true);
+      this.addModelPart(forearm, mats.skinMat, 0.145, 0.26, 0.15, 0, -0.115, 0);
+      this.addModelPart(forearm, brute ? trim : mats.skinMat, 0.16, 0.11, 0.155, 0, -0.27, 0.045);
+      arm.add(forearm);
+      group.add(arm);
+      arms.push({ arm, forearm });
+
+      const leg = new THREE.Group();
+      leg.position.set(side * 0.117, 0.70, 0);
+      this.addModelPart(leg, mats.legMat, 0.20, 0.60, 0.20, 0, -0.27, 0, true);
+      this.addModelPart(leg, boots, 0.209, 0.166, 0.297, 0, -0.619, 0.04);
+      this.addModelPart(leg, trim, 0.208, 0.032, 0.297, 0, -0.687, 0.04);
+      group.add(leg);
+      legs.push(leg);
+    }
+    return {
+      head, leftArm: arms[0].arm, rightArm: arms[1].arm,
+      leftForearm: arms[0].forearm, rightForearm: arms[1].forearm,
+      leftLeg: legs[0], rightLeg: legs[1],
+    };
+  }
+
+  spawnZombie(x, z, variant = 'walker', nearGround = null) {
     // Support legacy boolean param too
     if (variant === true) variant = 'runner';
     if (variant === false) variant = 'walker';
     const isRunner = variant === 'runner';
     const isBrute = variant === 'brute';
 
-    const y = this.world.getSurfaceY(x, z);
+    if (!this.world.hasChunkAt(x, z)) return null;
+    let y = this.world.getSurfaceY(x, z);
+    if (nearGround !== null) {
+      const preferred = Math.max(1, Math.min(23, Math.floor(nearGround)));
+      const ground = [0, -1, 1, -2, 2, -3, 3].map((offset) => preferred + offset)
+        .find((height) => height > 0 && this.world.isSolid(Math.floor(x), height - 1, Math.floor(z)) &&
+          !this.collidesAt(x, height, z));
+      if (ground === undefined) return null;
+      y = ground;
+    }
     if (y >= 24 || this.collidesAt(x, y, z)) return null;
 
     const group = new THREE.Group();
     const mats = this.makeMaterials(variant);
 
-    // Clean non-overlapping joint coordinates + receiveShadow=false prevents shadow-acne flickering!
-    const head = new THREE.Mesh(this.headGeo, mats.headMats);
-    head.position.set(0, 1.65, 0);
-    head.castShadow = true;
-    head.receiveShadow = false;
-    group.add(head);
-
-    const body = new THREE.Mesh(this.bodyGeo, mats.bodyMat);
-    body.position.set(0, 1.05, 0);
-    body.castShadow = true;
-    body.receiveShadow = false;
-    group.add(body);
-
-    const leftArm = new THREE.Mesh(this.armGeo, mats.skinMat);
-    leftArm.position.set(-0.365, 1.32, 0);
-    leftArm.rotation.x = -Math.PI * 0.45;
-    leftArm.castShadow = true;
-    leftArm.receiveShadow = false;
-    group.add(leftArm);
-
-    const rightArm = new THREE.Mesh(this.armGeo, mats.skinMat);
-    rightArm.position.set(0.365, 1.32, 0);
-    rightArm.rotation.x = -Math.PI * 0.45;
-    rightArm.castShadow = true;
-    rightArm.receiveShadow = false;
-    group.add(rightArm);
-
-    const leftLeg = new THREE.Mesh(this.legGeo, mats.legMat);
-    leftLeg.position.set(-0.125, 0.69, 0);
-    leftLeg.castShadow = true;
-    leftLeg.receiveShadow = false;
-    group.add(leftLeg);
-
-    const rightLeg = new THREE.Mesh(this.legGeo, mats.legMat);
-    rightLeg.position.set(0.125, 0.69, 0);
-    rightLeg.castShadow = true;
-    rightLeg.receiveShadow = false;
-    group.add(rightLeg);
-
-    // 3D extruded Minecraft armor pieces on Brute zombie (cleanly offset, zero Z-fighting!)
-    if (isBrute) {
-      const helmet = new THREE.Mesh(this.helmetGeo, this.armorMat);
-      helmet.position.set(0, 1.82, 0);
-      helmet.castShadow = true;
-      helmet.receiveShadow = false;
-      group.add(helmet);
-
-      const padL = new THREE.Mesh(this.shoulderGeo, this.armorMat);
-      padL.position.set(-0.37, 1.36, 0);
-      padL.castShadow = true;
-      padL.receiveShadow = false;
-      group.add(padL);
-
-      const padR = new THREE.Mesh(this.shoulderGeo, this.armorMat);
-      padR.position.set(0.37, 1.36, 0);
-      padR.castShadow = true;
-      padR.receiveShadow = false;
-      group.add(padR);
-    }
+    const character = this.makeCharacter(group, mats, variant);
 
     // Floating 3D HP bar (hidden until damaged)
     const hpBarGroup = new THREE.Group();
@@ -194,11 +216,7 @@ export class ZombieManager {
     const maxHp = isBrute ? 220 : isRunner ? 65 : 100;
     const zombie = {
       group,
-      head,
-      leftArm,
-      rightArm,
-      leftLeg,
-      rightLeg,
+      ...character,
       hpBarGroup,
       hpFill,
       hpFillMat,
@@ -215,11 +233,19 @@ export class ZombieManager {
       wanderAngle: Math.random() * Math.PI * 2,
       wanderTimer: 1 + Math.random() * 3,
       attackCooldown: 0,
+      attackMotion: 0,
       bashCooldown: 0,
       groanTimer: 2 + Math.random() * 8,
       hitFlash: 0,
       knockdownTimer: 0,
       alertTimer: 0,
+      lastTarget: new THREE.Vector3(),
+      sightTimer: 0,
+      seesPlayer: false,
+      route: [],
+      routeIndex: 0,
+      routeTimer: 0,
+      blockedTime: 0,
       walkPhase: Math.random() * Math.PI * 2,
     };
 
@@ -230,9 +256,32 @@ export class ZombieManager {
   alertNear(pos, radius = 42) {
     for (const z of this.zombies) {
       if (z.group.position.distanceTo(pos) <= radius) {
-        z.alertTimer = 14;
+        this.rememberTarget(z, pos, 12);
       }
     }
+  }
+
+  rememberTarget(zombie, position, seconds) {
+    if (zombie.alertTimer <= 0 || zombie.lastTarget.distanceToSquared(position) > 4) zombie.routeTimer = 0;
+    zombie.lastTarget.copy(position);
+    zombie.alertTimer = Math.max(zombie.alertTimer, seconds);
+  }
+
+  hasClearSight(from, to, fromHeight = 1.15, toHeight = 1.05) {
+    const origin = new THREE.Vector3(from.x, from.y + fromHeight, from.z);
+    const direction = new THREE.Vector3(to.x, to.y + toHeight, to.z).sub(origin);
+    const distance = direction.length();
+    return distance <= 0.001 || !this.world.raycast(origin, direction.normalize(), distance, true);
+  }
+
+  occupiesBlock(x, y, z) {
+    return this.zombies.some((zombie) => {
+      const pos = zombie.group.position;
+      const radius = zombie.isBrute ? 0.43 : 0.34;
+      const height = zombie.knockdownTimer > 0 ? 0.72 : zombie.isBrute ? 2.2 : 1.85;
+      return pos.x + radius > x && pos.x - radius < x + 1 && pos.z + radius > z && pos.z - radius < z + 1 &&
+        pos.y + height > y && pos.y < y + 1;
+    });
   }
 
   hasZombieNear(pos, radius = 12) {
@@ -261,7 +310,7 @@ export class ZombieManager {
       const dist = Math.hypot(dx, dz);
       if (dist > 2.7 || Math.abs(p.y - playerPos.y) > 2.0) continue;
       const dot = (dx / Math.max(0.01, dist)) * nx + (dz / Math.max(0.01, dist)) * nz;
-      if (dot > 0.25) {
+      if (dot > 0.25 && this.hasClearSight(playerPos, p, 1.25, z.knockdownTimer > 0 ? 0.45 : 1)) {
         const force = z.isBrute ? 4.5 : 8.5;
         z.vel.x += nx * force;
         z.vel.z += nz * force;
@@ -315,7 +364,6 @@ export class ZombieManager {
     const finalAmt = zombie.knockdownTimer > 0 ? Math.round(amount * 2.5) : amount;
     zombie.hp -= finalAmt;
     zombie.hitFlash = 0.16;
-    zombie.alertTimer = 18;
     // Update floating 3D HP bar
     if (zombie.hp > 0) {
       zombie.hpBarGroup.visible = true;
@@ -409,7 +457,8 @@ export class ZombieManager {
         const bruteChance = isNight ? 0.16 : 0.08;
         const runnerChance = isNight ? 0.36 : 0.15;
         const variant = roll < bruteChance ? 'brute' : roll < bruteChance + runnerChance ? 'runner' : 'walker';
-        if (this.spawnZombie(sx, sz, variant)) break;
+        const ground = this.world.generatorVersion === CITY_GENERATOR_VERSION ? CITY_GROUND + 1 : playerPos.y;
+        if (this.spawnZombie(sx, sz, variant, ground)) break;
       }
     }
 
@@ -417,6 +466,7 @@ export class ZombieManager {
     const baseAggro = (isNight ? 36 : 22) * stealthSkillFactor;
     const aggroDist = isCrouching ? baseAggro * 0.48 : baseAggro;
     let nearbyThreatCount = 0;
+    let pathBudget = 2;
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
@@ -434,6 +484,7 @@ export class ZombieManager {
       }
 
       if (z.attackCooldown > 0) z.attackCooldown -= dt;
+      z.attackMotion = Math.max(0, z.attackMotion - dt * 3.8);
       if (z.bashCooldown > 0) z.bashCooldown -= dt;
       if (z.alertTimer > 0) z.alertTimer -= dt;
 
@@ -467,16 +518,44 @@ export class ZombieManager {
         z.group.rotation.x = 0;
       }
 
-      const chasing = dist < aggroDist || z.alertTimer > 0;
+      z.sightTimer -= dt;
+      if (z.sightTimer <= 0) {
+        const facing = Math.sin(z.group.rotation.y) * dx + Math.cos(z.group.rotation.y) * dz;
+        const canNotice = dist < aggroDist && Math.abs(dy) < 11 && (dist < 6 || facing > -0.15 * dist || z.alertTimer > 0);
+        z.seesPlayer = canNotice && this.hasClearSight(pos, playerPos, 1.6, isCrouching ? 0.94 : 1.35);
+        if (z.seesPlayer) this.rememberTarget(z, playerPos, z.isRunner ? 9 : 7);
+        z.sightTimer = 0.18 + Math.random() * 0.15;
+      }
+      if (z.alertTimer > 0 && !z.seesPlayer && pos.distanceToSquared(z.lastTarget) < 0.72) {
+        z.alertTimer = 0;
+        z.route = [];
+        z.routeIndex = 0;
+      }
+      const chasing = z.alertTimer > 0;
       let moveX = 0;
       let moveZ = 0;
 
-      if (chasing && dist > 0.85) {
+      if (chasing) {
+        const detour = !z.seesPlayer || Math.abs(pos.y - z.lastTarget.y) > 0.8 || z.blockedTime > 0.20;
+        z.routeTimer -= dt;
+        if (detour && z.routeTimer <= 0 && pathBudget > 0 && z.onGround) {
+          z.route = findZombieRoute(this.world, pos, z.lastTarget);
+          z.routeIndex = 0;
+          z.routeTimer = 0.65 + Math.random() * 0.45;
+          pathBudget--;
+        }
+        while (z.routeIndex < z.route.length && pos.distanceToSquared(z.route[z.routeIndex]) < 0.12) z.routeIndex++;
+        const target = (detour && z.route[z.routeIndex]) || z.lastTarget;
+        const targetX = target.x - pos.x;
+        const targetZ = target.z - pos.z;
+        const targetDist = Math.hypot(targetX, targetZ);
         const spd = z.speed * (isNight ? 1.12 : 1.0);
-        moveX = (dx / dist) * spd;
-        moveZ = (dz / dist) * spd;
-        z.group.rotation.y = Math.atan2(dx, dz);
-      } else if (!chasing) {
+        if (targetDist > (target === z.lastTarget ? 0.72 : 0.15)) {
+          moveX = (targetX / targetDist) * spd;
+          moveZ = (targetZ / targetDist) * spd;
+          z.group.rotation.y = Math.atan2(targetX, targetZ);
+        }
+      } else {
         z.wanderTimer -= dt;
         if (z.wanderTimer <= 0) {
           z.wanderTimer = 2 + Math.random() * 4;
@@ -516,6 +595,8 @@ export class ZombieManager {
 
       const totalVX = moveX + z.vel.x + sepX;
       const totalVZ = moveZ + z.vel.z + sepZ;
+      const oldX = pos.x;
+      const oldZ = pos.z;
 
       // Move X with 1-block auto step-up or barricade bashing
       const nextX = pos.x + totalVX * dt;
@@ -540,6 +621,11 @@ export class ZombieManager {
       } else if (chasing && z.bashCooldown <= 0) {
         this.tryBashBlock(hitZ.bx, hitZ.by, hitZ.bz, z);
       }
+      const moved = Math.hypot(pos.x - oldX, pos.z - oldZ);
+      const wanted = Math.hypot(moveX, moveZ) * dt;
+      z.blockedTime = wanted > 0 && moved < wanted * 0.35
+        ? Math.min(2, z.blockedTime + dt)
+        : Math.max(0, z.blockedTime - dt * 2);
 
       // Move Y (gravity — clean top-of-block landing with ZERO vertical jitter!)
       const nextY = pos.y + z.vel.y * dt;
@@ -561,8 +647,13 @@ export class ZombieManager {
       const swing = Math.sin(z.walkPhase) * 0.65;
       z.leftLeg.rotation.x = swing;
       z.rightLeg.rotation.x = -swing;
-      z.leftArm.rotation.x = -Math.PI * 0.45 + Math.sin(z.walkPhase * 0.7) * 0.14;
-      z.rightArm.rotation.x = -Math.PI * 0.45 - Math.sin(z.walkPhase * 0.7) * 0.14;
+      const reach = Math.sin(z.attackMotion * Math.PI) * 0.85;
+      const posture = z.isRunner ? -0.86 : z.isBrute ? -0.56 : -0.70;
+      z.leftArm.rotation.x = posture + swing * 0.38 - reach;
+      z.rightArm.rotation.x = posture - swing * 0.35 - reach * 0.84;
+      z.leftForearm.rotation.x = -0.28 - reach * 0.2;
+      z.rightForearm.rotation.x = -0.36 - reach * 0.3;
+      z.head.rotation.z = Math.sin(z.walkPhase * 0.48) * (z.isBrute ? 0.05 : 0.12);
 
       // Keep HP bar facing the player cleanly
       if (z.hpBarGroup.visible) {
@@ -573,11 +664,10 @@ export class ZombieManager {
 
       // Melee attack on player
       if (dist < (z.isBrute ? 1.75 : 1.55) && Math.abs(dy) < 1.9 && z.attackCooldown <= 0) {
-        const origin = new THREE.Vector3(pos.x, pos.y + 1.15, pos.z);
-        const direction = new THREE.Vector3(playerPos.x, playerPos.y + 1.05, playerPos.z).sub(origin);
-        const reach = direction.length();
-        if (!this.world.raycast(origin, direction.normalize(), reach, true)) {
+        if (this.hasClearSight(pos, playerPos)) {
           z.attackCooldown = z.isBrute ? 1.35 : z.isRunner ? 0.85 : 1.15;
+          z.attackMotion = 1;
+          this.rememberTarget(z, playerPos, 8);
           onPlayerHit?.(z.damage, z);
         }
       }
@@ -588,15 +678,9 @@ export class ZombieManager {
   tryBashBlock(bx, by, bz, zombie) {
     const b = this.world.getBlock(bx, by, bz);
     const info = BLOCK_INFO[b];
-    // Zombies can break player defenses (planks, barricades, 2-tall doors, glass)
-    if (
-      b === BLOCK.BARRICADE ||
-      b === BLOCK.PLANKS ||
-      b === BLOCK.DOOR_CLOSED ||
-      b === BLOCK.DOOR_TOP_CLOSED ||
-      b === BLOCK.GLASS
-    ) {
-      zombie.bashCooldown = 1.25;
+    if (bashableBlock(b)) {
+      zombie.bashCooldown = zombie.isBrute ? 0.85 : 1.25;
+      zombie.attackMotion = 1;
       const key = this.world.damageKey(bx, by, bz);
       const hits = (this.world.blockDamage.get(key) || 0) + 1;
       const maxHits = info?.zombieHits || (b === BLOCK.GLASS ? 1 : 4);

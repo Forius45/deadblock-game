@@ -9,11 +9,12 @@ const PICKUP_DELAY = 0.28;
 const PICKUP_RADIUS = 2.6;
 
 export class DropManager {
-  constructor(scene, world, atlasCanvas, itemIcons) {
+  constructor(scene, world, atlasCanvas, itemIcons, itemModels = null) {
     this.scene = scene;
     this.world = world;
     this.atlasCanvas = atlasCanvas;
     this.itemIcons = itemIcons;
+    this.itemModels = itemModels;
     this.drops = [];
 
     // Shared geometries (tiny GPU footprint)
@@ -117,8 +118,8 @@ export class DropManager {
 
     const def = ITEMS[itemId];
     const isBlock = def.type === 'block' && def.blockId;
-    const mat = this.getMaterialForItem(itemId);
-    const mesh = new THREE.Mesh(isBlock ? this.blockGeo : this.itemGeo, mat);
+    const mesh = this.itemModels?.createDropMesh(def) ||
+      new THREE.Mesh(isBlock ? this.blockGeo : this.itemGeo, this.getMaterialForItem(itemId));
 
     mesh.position.copy(pos);
     this.scene.add(mesh);
