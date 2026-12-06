@@ -204,6 +204,19 @@ export class VoxelWorld {
     return false;
   }
 
+  rememberBlock(x, y, z, blockId) {
+    const key = `${x},${y},${z}`;
+    this.modifiedBlocks.set(key, blockId);
+    const chunkKey = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
+    if (!this.modifiedByChunk.has(chunkKey)) this.modifiedByChunk.set(chunkKey, new Map());
+    this.modifiedByChunk.get(chunkKey).set(key, blockId);
+  }
+
+  applyRoomBlock(x, y, z, blockId) {
+    this.rememberBlock(x, y, z, blockId);
+    if (this.getBlock(x, y, z) !== blockId) this.setBlock(x, y, z, blockId, false);
+  }
+
   setBlock(x, y, z, blockId, recordDiff = true) {
     if (y <= 0 || y >= this.sizeY) return;
     const cx = Math.floor(x / CHUNK_SIZE);
@@ -228,13 +241,8 @@ export class VoxelWorld {
     }
 
     if (recordDiff) {
-      this.modifiedBlocks.set(key, blockId);
-      let cMap = this.modifiedByChunk.get(cKey);
-      if (!cMap) {
-        cMap = new Map();
-        this.modifiedByChunk.set(cKey, cMap);
-      }
-      cMap.set(key, blockId);
+      this.rememberBlock(x, y, z, blockId);
+      this.onBlockEdit?.(x, y, z, blockId);
     }
 
     this.buildChunkMesh(cx, cz);
@@ -243,6 +251,35 @@ export class VoxelWorld {
     if (lx === CHUNK_SIZE - 1) this.buildChunkMesh(cx + 1, cz);
     if (lz === 0) this.buildChunkMesh(cx, cz - 1);
     if (lz === CHUNK_SIZE - 1) this.buildChunkMesh(cx, cz + 1);
+  }
+
+  chestParts(x, y, z) {
+    const info = BLOCK_INFO[this.getBlock(x, y, z)];
+    const cells = [[x, y, z]];
+    if (info?.isChest && info.mate && this.getBlock(x + info.dx, y, z + info.dz) === info.mate) {
+      cells.push([x + info.dx, y, z + info.dz]);
+      if (info.dx < 0 || info.dz < 0) cells.reverse();
+    }
+    return cells;
+  }
+
+  joinChest(x, y, z) {
+    if (this.getBlock(x, y, z) !== BLOCK.CHEST) return;
+    const neighbors = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+      .filter(([dx, dz]) => this.getBlock(x + dx, y, z + dz) === BLOCK.CHEST);
+    if (neighbors.length !== 1) return;
+    const [dx, dz] = neighbors[0];
+    const cells = [[x, z], [x + dx, z + dz]];
+    if (dx < 0 || dz < 0) cells.reverse();
+    const [start, end] = dx ? [BLOCK.CHEST_X_START, BLOCK.CHEST_X_END] : [BLOCK.CHEST_Z_START, BLOCK.CHEST_Z_END];
+    this.setBlock(cells[0][0], y, cells[0][1], start);
+    this.setBlock(cells[1][0], y, cells[1][1], end);
+  }
+
+  breakChest(x, y, z) {
+    for (const [bx, by, bz] of this.chestParts(x, y, z)) {
+      this.setBlock(bx, by, bz, bx === x && bz === z ? BLOCK.AIR : BLOCK.CHEST);
+    }
   }
 
   damageKey(x, y, z) {

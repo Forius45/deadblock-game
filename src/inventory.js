@@ -318,32 +318,38 @@ export class Inventory {
     return drops;
   }
 
-  rollShelfLoot() {
+  rollShelfLoot(random = Math.random) {
     const drops = [];
-    const primary = Math.random();
-    if (primary < 0.26) drops.push({ id: 'canned_food', count: 1 + (Math.random() < 0.35 ? 1 : 0) });
-    else if (primary < 0.48) drops.push({ id: 'water', count: 1 + (Math.random() < 0.3 ? 1 : 0) });
-    else if (primary < 0.64) drops.push({ id: 'bandage', count: 1 + (Math.random() < 0.3 ? 1 : 0) });
+    const primary = random();
+    if (primary < 0.26) drops.push({ id: 'canned_food', count: 1 + (random() < 0.35 ? 1 : 0) });
+    else if (primary < 0.48) drops.push({ id: 'water', count: 1 + (random() < 0.3 ? 1 : 0) });
+    else if (primary < 0.64) drops.push({ id: 'bandage', count: 1 + (random() < 0.3 ? 1 : 0) });
     else if (primary < 0.76) drops.push({ id: 'antibiotics', count: 1 });
     else if (primary < 0.88) drops.push({ id: 'pills', count: 1 });
     else drops.push({ id: 'book', count: 1 });
 
-    const secondary = Math.random();
+    const secondary = random();
     if (secondary < 0.14) {
-      const bagRoll = Math.random();
+      const bagRoll = random();
       drops.push({ id: bagRoll < 0.55 ? 'school_bag' : bagRoll < 0.86 ? 'hiking_bag' : 'military_bag', count: 1 });
     } else if (secondary < 0.36) {
-      drops.push({ id: 'nails', count: 4 + Math.floor(Math.random() * 6) });
+      drops.push({ id: 'nails', count: 4 + Math.floor(random() * 6) });
     } else if (secondary < 0.54) {
-      drops.push({ id: 'cloth', count: 2 + Math.floor(Math.random() * 3) });
+      drops.push({ id: 'cloth', count: 2 + Math.floor(random() * 3) });
     } else if (secondary < 0.72) {
-      const ar = Math.random();
+      const ar = random();
       drops.push({ id: ar < 0.5 ? 'ammo_pistol' : ar < 0.8 ? 'ammo_rifle' : 'ammo_shotgun', count: ar < 0.8 ? 6 : 3 });
     } else if (secondary < 0.86) {
-      drops.push({ id: 'metal', count: 1 + Math.floor(Math.random() * 2) });
+      drops.push({ id: 'metal', count: 1 + Math.floor(random() * 2) });
     } else {
-      drops.push({ id: 'cigarettes', count: 2 + Math.floor(Math.random() * 3) });
+      drops.push({ id: 'cigarettes', count: 2 + Math.floor(random() * 3) });
     }
+    const find = random();
+    if (find < .06) drops.push({ id: 'carbine', count: 1 });
+    else if (find < .13) drops.push({ id: 'revolver', count: 1 });
+    else if (find < .22) drops.push({ id: 'machete', count: 1 });
+    else if (find < .38) drops.push({ id: 'coffee', count: 1 });
+    else if (find < .52) drops.push({ id: 'jerky', count: 2 });
     return drops;
   }
 

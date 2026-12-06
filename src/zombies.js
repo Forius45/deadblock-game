@@ -360,6 +360,11 @@ export class ZombieManager {
   }
 
   damageZombie(zombie, amount, hitPoint, knockDir, onKill) {
+    if (zombie.roomId && this.networkDamage) {
+      this.networkDamage(zombie, amount);
+      sound.zombieHit();
+      return false;
+    }
     // Project Zomboid Stomp / Grounded Finisher bonus (2.5x damage on knocked-down zombies!)
     const finalAmt = zombie.knockdownTimer > 0 ? Math.round(amount * 2.5) : amount;
     zombie.hp -= finalAmt;

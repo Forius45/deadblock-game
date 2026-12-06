@@ -55,6 +55,17 @@ export const BLOCK = {
   FURNACE: 52,
   WORKBENCH: 53,
   CHEST: 54,
+  CHEST_X_START: 55,
+  CHEST_X_END: 56,
+  CHEST_Z_START: 57,
+  CHEST_Z_END: 58,
+  WRECK_HOOD_X: 59,
+  WRECK_CABIN_X: 60,
+  WRECK_TRUNK_X: 61,
+  WRECK_HOOD_Z: 62,
+  WRECK_CABIN_Z: 63,
+  WRECK_TRUNK_Z: 64,
+  VILLAGE_SIGN: 65,
 };
 
 const pavement = {
@@ -115,6 +126,25 @@ export const BLOCK_INFO = {
   [BLOCK.WORKBENCH]: { name: 'Верстак', solid: true, transparent: true, hardness: 1.2, wood: true, isWorkbench: true, dropItem: 'workbench', dropCount: 1, tile: { all: 38 }, customMesh: 'workbench' },
   [BLOCK.CHEST]: { name: 'Сундук', solid: true, transparent: true, hardness: 1.1, wood: true, isChest: true, dropItem: 'chest', dropCount: 1, tile: { all: 39 }, customMesh: 'chest' },
 };
+
+for (const [start, end, dx, dz, axis] of [
+  [BLOCK.CHEST_X_START, BLOCK.CHEST_X_END, 1, 0, 'x'],
+  [BLOCK.CHEST_Z_START, BLOCK.CHEST_Z_END, 0, 1, 'z'],
+]) {
+  BLOCK_INFO[start] = { ...BLOCK_INFO[BLOCK.CHEST], mate: end, dx, dz, customMesh: 'chest_start_' + axis };
+  BLOCK_INFO[end] = { ...BLOCK_INFO[BLOCK.CHEST], mate: start, dx: -dx, dz: -dz, customMesh: 'chest_end_' + axis };
+}
+
+for (const [part, x, z] of [
+  ['hood', BLOCK.WRECK_HOOD_X, BLOCK.WRECK_HOOD_Z],
+  ['cabin', BLOCK.WRECK_CABIN_X, BLOCK.WRECK_CABIN_Z],
+  ['trunk', BLOCK.WRECK_TRUNK_X, BLOCK.WRECK_TRUNK_Z],
+]) {
+  BLOCK_INFO[x] = { ...BLOCK_INFO[BLOCK.CAR_BODY], name: 'Разбитая машина', customMesh: 'wreck_' + part + '_x' };
+  BLOCK_INFO[z] = { ...BLOCK_INFO[x], customMesh: 'wreck_' + part + '_z' };
+}
+BLOCK_INFO[BLOCK.VILLAGE_SIGN] = { name: 'Деревня ↑', solid: false, transparent: true, hardness: 1,
+  tile: { all: 11 }, customMesh: 'village_sign' };
 
 // Paired beds always run from head to foot along the positive axis.
 for (const [head, foot, dx, dz, axis] of [
@@ -308,6 +338,41 @@ export const ITEMS = {
     weight: 3.4,
     stack: 1,
     desc: 'Автоматический огонь (удерживайте ЛКМ). ПКМ — прицел, R — перезарядка.',
+  },
+  revolver: {
+    id: 'revolver', name: 'Револьвер', type: 'gun', damage: 60, range: 35, cooldown: 0.53,
+    magSize: 6, reloadTime: 1.7, ammoItem: 'ammo_pistol', pellets: 1, spread: .018, recoil: .09,
+    weight: 1.6, stack: 1, desc: 'Шесть выстрелов. Ищите в бардачках и заброшенных домах.',
+  },
+  carbine: {
+    id: 'carbine', name: 'Охотничий карабин', type: 'gun', damage: 66, range: 62, cooldown: 0.78,
+    magSize: 5, reloadTime: 1.9, ammoItem: 'ammo_rifle', pellets: 1, spread: .012, recoil: .08,
+    weight: 3.1, stack: 1, desc: 'Одиночные выстрелы на большой дистанции. Патроны для винтовки.',
+  },
+  machete: {
+    id: 'machete', name: 'Мачете', type: 'melee', damage: 38, range: 2.8, cooldown: .42,
+    headshotMult: 1.5, woodSpeed: 2.6, mineSpeed: 1.35, silent: true,
+    weight: 1.1, stack: 1, desc: 'Тихое оружие ближнего боя. Быстро срубает лианы и заросли.',
+  },
+  bat: {
+    id: 'bat', name: 'Бита с гвоздями', type: 'melee', damage: 46, range: 2.65, cooldown: .59,
+    headshotMult: 1.65, knockback: 1.5, weight: 1.9, stack: 1, desc: 'Тяжёлый удар с сильным отбрасыванием.',
+  },
+  jerky: {
+    id: 'jerky', name: 'Вяленое мясо', type: 'consumable', hunger: 28, stamina: 8,
+    weight: .18, stack: 12, desc: 'Лёгкий запас еды для дороги.',
+  },
+  berries: {
+    id: 'berries', name: 'Лесные ягоды', type: 'consumable', hunger: 12, thirst: 10,
+    weight: .15, stack: 18, desc: 'Можно есть сразу. Встречаются среди зарослей.',
+  },
+  coffee: {
+    id: 'coffee', name: 'Термос кофе', type: 'consumable', fatigue: 22, thirst: 12,
+    weight: .5, stack: 4, desc: 'Возвращает бодрость в долгом походе.',
+  },
+  fuel_can: {
+    id: 'fuel_can', name: 'Канистра бензина', type: 'consumable', fuel: 35,
+    weight: 3, stack: 4, desc: 'Выберите канистру и нажмите ПКМ рядом с припаркованной машиной.',
   },
   ammo_pistol: {
     id: 'ammo_pistol',
@@ -619,6 +684,9 @@ export const MAX_CARRY_WEIGHT = 20;
 
 // Crafting recipes (Survival + PZ Meds + Campfire/Furnace Cooking + Workbench + Backpacks!)
 export const RECIPES = [
+  { id: 'craft_machete', needsWorkbench: true, output: { id: 'machete', count: 1 }, inputs: [{ id: 'metal', count: 3 }, { id: 'wood', count: 1 }] },
+  { id: 'craft_bat', output: { id: 'bat', count: 1 }, inputs: [{ id: 'wood', count: 2 }, { id: 'nails', count: 6 }] },
+  { id: 'craft_jerky', needsCampfire: true, output: { id: 'jerky', count: 2 }, inputs: [{ id: 'raw_food', count: 1 }] },
   { id: 'craft_planks', output: { id: 'planks', count: 4 }, inputs: [{ id: 'wood', count: 1 }] },
   { id: 'craft_nails', output: { id: 'nails', count: 8 }, inputs: [{ id: 'metal', count: 1 }] },
   { id: 'craft_cooked_food', needsCampfire: true, output: { id: 'cooked_food', count: 1 }, inputs: [{ id: 'raw_food', count: 1 }] },

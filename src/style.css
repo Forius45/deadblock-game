@@ -1147,3 +1147,23 @@ html, body {
     grid-template-columns: 1fr;
   }
 }
+
+.radio-panel { text-align: left; max-width: min(520px, 96vw); }
+.radio-panel p { color: #c8bda9; margin: 10px 0; }
+.radio-panel label { display: block; font-size: 13px; margin: 12px 0 4px; }
+.radio-panel input { width: 100%; min-width: 0; padding: 8px 10px; color: #f2e6cc; background: #211f1a;
+  border: 1px solid #83745b; border-radius: 2px; font: inherit; }
+.radio-join { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; }
+.radio-join label { grid-column: 1 / -1; }
+#net-room { text-transform: uppercase; letter-spacing: .15em; }
+.radio-actions, .storage-tabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+#party-status { color: #f0c254; padding-bottom: 5px; }
+#storage-title { margin: 0; font-size: 20px; color: #f0c254; }
+.storage-tabs { justify-content: flex-start; margin: 0 0 10px; }
+#menu-chest .inv-header { flex-wrap: wrap; }
+#menu-chest .chest-panel { max-height: 94vh; overflow-y: auto; }
+.chest-grid button:focus-visible, .radio-panel input:focus-visible { outline: 2px solid #f0c254; outline-offset: 2px; }
+
+#pause-room { margin-bottom: 12px; color: #f0c254; }
+#pause-room-code { user-select: text; width: 8ch; padding: 4px; font: inherit; text-align: center;
+  background: #211f1a; border: 1px solid #83745b; color: #f2e6cc; }

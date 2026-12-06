@@ -251,6 +251,30 @@ for (const east of [true, false]) {
   ];
 }
 
+for (const [name, source] of [['hood', carHood], ['cabin', carCabin], ['trunk', carTrunk]]) {
+  const parts = source.filter(box => box[6] !== 31).map(([x,y,z,X,Y,Z,tile,shade]) =>
+    [x, y, z, X, Y, Z, tile === 19 ? 13 : tile, shade * .74]);
+  if (name === 'cabin') {
+    parts.push([.04,.53,.16,.24,.83,.85,13,.81], [.74,.53,.15,.86,.84,.81,13,.78],
+      [.15,.83,.17,.84,.94,.62,13,.85], [.45,.57,.08,.88,.64,.12,27,.69]);
+  }
+  BLOCK_MODELS['wreck_' + name + '_x'] = parts;
+  BLOCK_MODELS['wreck_' + name + '_z'] = rotate(parts);
+}
+for (const start of [true, false]) {
+  const name = start ? 'chest_start_' : 'chest_end_';
+  const half = BLOCK_MODELS.chest.map(([x,y,z,X,Y,Z,tile,shade]) =>
+    [start ? x : 0, y, z, start ? 1 : X, Y, Z, tile, shade]);
+  BLOCK_MODELS[name + 'x'] = half;
+  BLOCK_MODELS[name + 'z'] = rotate(half);
+}
+BLOCK_MODELS.village_sign = [
+  [.43,0,.43,.57,1,.57,8,.82],
+  [.07,.65,.37,.93,.98,.55,11,1.18],
+  [.45,.70,.35,.55,.92,.37,23,1.10],
+  [.35,.83,.35,.65,.90,.37,23,1.10],
+];
+
 function doorPanels(top) {
   const panels = [
     [0.01, 0, 0.43, 0.99, 1, 0.57, top ? 21 : 17, 0.97],

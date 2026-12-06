@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomClient, roomRequest } from './multiplayer.js';
 import {
   BLOCK,
   BLOCK_INFO,
@@ -21,7 +22,7 @@ import {
   walkAxis,
 } from './player-body.js';
 import { VoxelWorld } from './world.js';
-import { CITY_BASE, CITY_GROUND, cityVersionFromSave } from './city.js';
+import { CITY_BASE, CITY_GROUND, VILLAGE, cityVersionFromSave } from './city.js';
 import { ParticleSystem, ZombieManager } from './zombies.js';
 import { WildlifeManager } from './wildlife.js';
 import { DropManager } from './drops.js';
@@ -277,9 +278,16 @@ const wildlifeMgr = new WildlifeManager(scene, world, particles);
 wildlifeMgr.vehicles = fleet;
 const inventory = new Inventory();
 const pz = new ZomboidState();
+const partyStatus = document.querySelector('#party-status');
+const netMenu = document.querySelector('#menu-multiplayer');
+const netStatus = document.querySelector('#net-status');
+let party = null;
+let joiningRoom = false;
 const lootedShelves = new Set();
 const chestStorage = new Map(); // "x,y,z" -> Array<slot|null> (length CHEST_SIZE)
-let activeChestKey = null;
+const SHELF_SIZE = 12;
+const CAR_STORAGE = { glove: 6, trunk: 24 };
+let openStorage = null;
 
 let selectedProf = 'firefighter';
 let selectedTraits = new Set();
@@ -391,6 +399,7 @@ function hideAllScreens() {
   el.menuPause.classList.add('hidden');
   el.menuInventory.classList.add('hidden');
   if (el.menuChest) el.menuChest.classList.add('hidden');
+  netMenu.classList.add('hidden');
   el.menuGameover.classList.add('hidden');
   el.menuExit.classList.add('hidden');
 }
@@ -407,9 +416,9 @@ function getStationFlags() {
   };
 }
 
-function getOrCreateChest(key) {
+function storageSlots(key, size) {
   if (!chestStorage.has(key)) {
-    chestStorage.set(key, new Array(CHEST_SIZE).fill(null));
+    chestStorage.set(key, new Array(size).fill(null));
   }
   return chestStorage.get(key);
 }
@@ -419,7 +428,7 @@ function storeIntoChest(chest, itemId, count, ammo = 0) {
   if (!def || count <= 0) return 0;
   let remaining = count;
   if (def.stack > 1) {
-    for (let i = 0; i < CHEST_SIZE && remaining > 0; i++) {
+    for (let i = 0; i < chest.length && remaining > 0; i++) {
       const s = chest[i];
       if (s && s.id === itemId && s.count < def.stack) {
         const add = Math.min(remaining, def.stack - s.count);
@@ -428,7 +437,7 @@ function storeIntoChest(chest, itemId, count, ammo = 0) {
       }
     }
   }
-  for (let i = 0; i < CHEST_SIZE && remaining > 0; i++) {
+  for (let i = 0; i < chest.length && remaining > 0; i++) {
     if (!chest[i]) {
       const add = Math.min(remaining, def.stack);
       chest[i] = { id: itemId, count: add };
@@ -442,70 +451,112 @@ function storeIntoChest(chest, itemId, count, ammo = 0) {
   return count - remaining;
 }
 
-function renderChestModal() {
-  if (!activeChestKey || !el.chestGrid || !el.chestPlayerGrid) return;
-  const chest = getOrCreateChest(activeChestKey);
-  el.chestGrid.innerHTML = '';
-  for (let i = 0; i < CHEST_SIZE; i++) {
-    const slot = chest[i];
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'slot';
-    if (slot && ITEMS[slot.id]) {
-      const img = document.createElement('img');
-      img.src = itemIcons[slot.id] || '';
-      img.alt = ITEMS[slot.id].name;
-      btn.title = `${ITEMS[slot.id].name} ×${slot.count} (клик — забрать)`;
-      btn.appendChild(img);
-      if (slot.count > 1) {
-        const cnt = document.createElement('span');
-        cnt.className = 'slot-count';
-        cnt.textContent = String(slot.count);
-        btn.appendChild(cnt);
-      }
-      btn.addEventListener('click', () => {
-        const taken = inventory.addItem(slot.id, slot.count, slot.ammo || 0);
-        if (taken > 0) {
-          slot.count -= taken;
-          if (slot.count <= 0) chest[i] = null;
-          sound.pickup();
-          updateHotbarUI();
-          updateWeaponHUD();
-          renderChestModal();
-        } else {
-          showToast('Рюкзак полон!');
-        }
-      });
-    }
-    el.chestGrid.appendChild(btn);
-  }
+function takeFromStorage(slots, index) {
+  const slot = slots[index];
+  if (!slot) return false;
+  const taken = inventory.addItem(slot.id, slot.count, slot.ammo || 0);
+  slot.count -= taken;
+  if (slot.count === 0) slots[index] = null;
+  return taken > 0;
+}
 
-  el.chestPlayerGrid.innerHTML = '';
+function storageChanged() {
+  sound.pickup();
+  updateHotbarUI();
+  updateWeaponHUD();
+  renderChestModal();
+}
+
+function renderChestModal() {
+  if (!openStorage) return;
+  const { title, parts, readOnly, car, compartment } = openStorage;
+  document.querySelector('#storage-title').textContent = title;
+  document.querySelector('#storage-capacity').textContent = parts.reduce((n, slots) => n + slots.length, 0) + ' ячеек';
+  document.querySelector('#storage-inventory-title').textContent = readOnly ? 'Ваш инвентарь' : 'Ваш инвентарь · клик для переноса';
+  const tabs = document.querySelector('#storage-tabs');
+  tabs.classList.toggle('hidden', !car);
+  tabs.replaceChildren();
+  if (car) {
+    for (const [key, label] of [['glove', 'Бардачок'], ['trunk', 'Багажник']]) {
+      const tab = document.createElement('button');
+      tab.className = 'btn small' + (key === compartment ? ' primary' : '');
+      tab.textContent = label;
+      tab.onclick = () => openVehicleStorage(car, key);
+      tabs.append(tab);
+    }
+  }
+  el.chestGrid.replaceChildren();
+  for (const slots of parts) slots.forEach((slot, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'slot';
+    button.disabled = !slot;
+    if (slot && ITEMS[slot.id]) {
+      const name = ITEMS[slot.id].name;
+      button.title = button.ariaLabel = name + ' ×' + slot.count;
+      const img = document.createElement('img');
+      img.src = itemIcons[slot.id];
+      img.alt = '';
+      button.append(img);
+      if (slot.count > 1) {
+        const count = document.createElement('span');
+        count.className = 'slot-count';
+        count.textContent = slot.count;
+        button.append(count);
+      }
+      button.onclick = () => {
+        if (takeFromStorage(slots, index)) storageChanged();
+        else showToast('Рюкзак полон.');
+      };
+    }
+    el.chestGrid.append(button);
+  });
+  el.chestPlayerGrid.replaceChildren();
   for (let i = 0; i < inventory.slots.length; i++) {
     const slot = inventory.slots[i];
-    const btn = createSlotElement(i, i < HOTBAR_SIZE, true);
-    if (slot && ITEMS[slot.id]) {
-      btn.title = `${ITEMS[slot.id].name} ×${slot.count} (клик — положить в сундук)`;
-      btn.addEventListener('click', () => {
-        const moved = storeIntoChest(chest, slot.id, slot.count, slot.ammo || 0);
-        if (moved > 0) {
-          slot.count -= moved;
-          if (slot.count <= 0) inventory.slots[i] = null;
-          sound.pickup();
-          updateHotbarUI();
-          updateWeaponHUD();
-          renderChestModal();
-        } else {
-          showToast('В сундуке нет места!');
-        }
-      });
-    }
-    el.chestPlayerGrid.appendChild(btn);
+    const button = createSlotElement(i, i < HOTBAR_SIZE, true);
+    button.disabled = readOnly || !slot;
+    if (!button.disabled) button.onclick = () => {
+      let moved = 0;
+      for (const slots of parts) {
+        moved += storeIntoChest(slots, slot.id, slot.count - moved, slot.ammo || 0);
+        if (moved === slot.count) break;
+      }
+      if (!moved) {
+        showToast('Хранилище заполнено.');
+        return;
+      }
+      slot.count -= moved;
+      if (!slot.count) inventory.slots[i] = null;
+      storageChanged();
+    };
+    el.chestPlayerGrid.append(button);
   }
 }
 
-function openChest(key) {
-  activeChestKey = key;
+function openChest(x, y, z) {
+  world.joinChest(x, y, z);
+  const parts = world.chestParts(x, y, z).map(cell => storageSlots(cell.join(','), CHEST_SIZE));
+  openStorage = { title: parts.length === 2 ? 'Двойной сундук' : 'Сундук', parts };
+  setAppState('chest');
+}
+
+function openVehicleStorage(car, compartment) {
+  const title = compartment === 'glove' ? 'Бардачок' : 'Багажник';
+  const key = 'car:' + car.id + ':' + compartment;
+  const fresh = !chestStorage.has(key);
+  const slots = storageSlots(key, CAR_STORAGE[compartment]);
+  if (fresh) {
+    const roll = (world.seed ^ Math.imul(Math.floor(car.x), 191) ^ Math.imul(Math.floor(car.z), 277)) >>> 0;
+    if (compartment === 'glove') {
+      if (roll % 3 === 0) slots[1] = { id: 'revolver', count: 1, ammo: 0 };
+      slots[4] = { id: 'ammo_pistol', count: 4 + roll % 5 };
+    } else {
+      slots[3] = { id: roll % 3 ? 'fuel_can' : 'metal', count: 1 };
+      slots[11] = { id: 'jerky', count: 2 };
+    }
+  }
+  openStorage = { title, car, compartment, parts: [slots] };
   setAppState('chest');
 }
 
@@ -541,27 +592,24 @@ function unequipPlayerBackpack() {
 }
 
 function searchShelf(x, y, z) {
-  const key = `${x},${y},${z}`;
-  if (lootedShelves.has(key)) {
-    showToast('На этом стеллаже больше ничего нет.');
-    return;
-  }
-  lootedShelves.add(key);
-  const found = inventory.rollShelfLoot();
-  const names = [];
-  for (const item of found) {
-    const added = inventory.addItem(item.id, item.count);
-    const leftover = item.count - added;
-    if (leftover > 0) {
-      dropMgr.spawn(item.id, leftover, player.pos.x, player.pos.y + 0.55, player.pos.z, { notify: true });
+  const key = 'shelf:' + [x, y, z].join(',');
+  const slots = storageSlots(key, SHELF_SIZE);
+  if (!lootedShelves.has(key.slice(6))) {
+    lootedShelves.add(key.slice(6));
+    let state = (world.seed ^ Math.imul(x, 374761393) ^ Math.imul(y, 83492791) ^ Math.imul(z, 668265263)) >>> 0;
+    const random = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 4294967296;
+    };
+    const positions = slots.map((_, index) => index);
+    for (const item of inventory.rollShelfLoot(random)) {
+      const [position] = positions.splice(Math.floor(random() * positions.length), 1);
+      slots[position] = item;
     }
-    if (ITEMS[item.id]) names.push(`${ITEMS[item.id].name} ×${item.count}`);
+    gainSkillXp('foraging', 14);
   }
-  gainSkillXp('foraging', 14);
-  sound.pickup();
-  updateHotbarUI();
-  updateWeaponHUD();
-  showToast(`🔍 Обыскан стеллаж: ${names.join(', ')}`);
+  openStorage = { title: 'Стеллаж', readOnly: true, parts: [slots] };
+  setAppState('chest');
 }
 
 function setInvTab(tabName) {
@@ -665,10 +713,17 @@ function setAppState(nextState) {
 
   if (nextState !== 'playing') sound.engine(null);
   if (nextState === 'menu') {
+    party?.close();
+    party = null;
+    partyStatus.classList.add('hidden');
     avatar.visible = false;
     el.hud.classList.add('hidden');
     el.menuMain.classList.remove('hidden');
     el.btnContinue.classList.toggle('hidden', !hasSaveGame());
+    exitPointerLockSafe();
+  } else if (nextState === 'multiplayer') {
+    el.hud.classList.add('hidden');
+    netMenu.classList.remove('hidden');
     exitPointerLockSafe();
   } else if (nextState === 'charcreate') {
     el.hud.classList.add('hidden');
@@ -684,6 +739,9 @@ function setAppState(nextState) {
   } else if (nextState === 'paused') {
     el.hud.classList.remove('hidden');
     el.menuPause.classList.remove('hidden');
+    el.btnSave.disabled = Boolean(party);
+    document.querySelector('#pause-room').hidden = !party;
+    if (party) document.querySelector('#pause-room-code').value = party.info.code;
     exitPointerLockSafe();
   } else if (nextState === 'inventory') {
     el.hud.classList.remove('hidden');
@@ -783,7 +841,7 @@ function resetSession() {
   wildlifeMgr.clearAll();
   lootedShelves.clear();
   chestStorage.clear();
-  activeChestKey = null;
+  openStorage = null;
   Object.assign(player, playerDefaults);
   player.vel.set(0, 0, 0);
   activeInvTab = 'inv';
@@ -806,12 +864,12 @@ function resetSession() {
   baseWaypoint = { x: -8, z: -8 };
 }
 
-function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTraits)) {
+function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTraits), room = null) {
   resetSession();
   setPlayerFace(el.faceSelect ? Number(el.faceSelect.value) : selectedFace);
   pz.reset(profId, traitArr);
-  const seed = Math.floor(Math.random() * 900000) + 10000;
-  world.generate(seed, null, 8, 8);
+  const seed = room?.seed ?? Math.floor(Math.random() * 900000) + 10000;
+  world.generate(seed, room?.blocks, 8, 8, room?.version);
   baseWaypoint = { ...CITY_BASE };
   inventory.giveStarterKit(pz.getProfession(), pz.hasTrait('smoker'));
 
@@ -822,7 +880,7 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   atmosphere.setWeather('clear');
 
   // Spawn a few initial wandering zombies around the crossroads
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; !room && i < 6; i++) {
     const angle = (i / 6) * Math.PI * 2 + 0.4;
     const dist = 20 + Math.random() * 14;
     zombieMgr.spawnZombie(8.5 + Math.cos(angle) * dist, 8.5 + Math.sin(angle) * dist, false, CITY_GROUND + 1);
@@ -834,6 +892,40 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
     wildlifeMgr.spawnAnimal(8.5 + Math.cos(angle) * dist, 8.5 + Math.sin(angle) * dist, i < 2 ? 'deer_stag' : null);
   }
 
+  if (room) {
+    partyStatus.classList.remove('hidden');
+    partyStatus.textContent = 'Комната ' + room.code;
+    party = new RoomClient(scene, world, zombieMgr, room, {
+      status: message => { partyStatus.textContent = message; },
+      update: result => {
+        const clock = result.clock;
+        if (clock) {
+          if (clock.day !== worldStats.day) worldStats.announcedNight = false;
+          worldStats.day = clock.day;
+          worldStats.timeOfDay = clock.time;
+          if (atmosphere.weatherId !== clock.weather) {
+            atmosphere.setWeather(clock.weather, clock.remaining);
+            showToast(atmosphere.getWeather().warn || 'Погода прояснилась.');
+          }
+        }
+        if (result.damage && player.hp > 0) {
+          if (fleet.driver) fleet.damage(fleet.driver, Math.ceil(result.damage / 5));
+          else handlePlayerDamage(result.damage, 'Вас растерзали зомби.', true);
+        }
+        if (result.kills) {
+          worldStats.kills += result.kills;
+          el.hudKills.textContent = 'Зомби убито: ' + worldStats.kills;
+        }
+      },
+      disconnect: () => {
+        setAppState('multiplayer');
+        party.close();
+        party = null;
+        partyStatus.classList.add('hidden');
+        netStatus.textContent = 'Связь прервалась. Войдите в комнату снова.';
+      },
+    });
+  }
   resumePlay();
   showToast('День 1: проверьте лагерь в сквере по метке на карте. Ищите ящики с припасами в зданиях.');
 }
@@ -856,8 +948,10 @@ function continueSavedGame() {
   if (data.chests && typeof data.chests === 'object') {
     for (const [k, slots] of Object.entries(data.chests)) {
       if (!Array.isArray(slots)) continue;
-      const arr = new Array(CHEST_SIZE).fill(null);
-      for (let i = 0; i < Math.min(CHEST_SIZE, slots.length); i++) {
+      const compartment = /^car:-?\d+,-?\d+:(glove|trunk)$/.exec(k);
+      const size = compartment ? CAR_STORAGE[compartment[1]] : k.startsWith('shelf:') ? SHELF_SIZE : CHEST_SIZE;
+      const arr = new Array(size).fill(null);
+      for (let i = 0; i < Math.min(size, slots.length); i++) {
         const s = slots[i];
         if (s && Object.hasOwn(ITEMS, s.id) && Number.isInteger(s.count) && s.count > 0) {
           arr[i] = { id: s.id, count: Math.min(s.count, ITEMS[s.id].stack), ...(ITEMS[s.id].type === 'gun' ? { ammo: s.ammo || 0 } : {}) };
@@ -917,7 +1011,7 @@ function continueSavedGame() {
 }
 
 function performSave(silent = false) {
-  if (player.hp <= 0) return false;
+  if (party || player.hp <= 0) return false;
   const ok = saveGameData({
     seed: world.seed,
     generatorVersion: world.generatorVersion,
@@ -1464,7 +1558,7 @@ function fireGun(item) {
   );
 
   if (item.id === 'shotgun') sound.shotgunShot();
-  else if (item.id === 'rifle') sound.rifleShot();
+  else if (item.ammoItem === 'ammo_rifle') sound.rifleShot();
   else sound.pistolShot();
 
   // Gunshot noise alerts zombies & startles wild animals!
@@ -1608,7 +1702,8 @@ function tryForage() {
   const roll = Math.random() + lvl * 0.06;
   let foundId = 'stone';
   let foundAmt = 1;
-  if (roll < 0.30) { foundId = 'stone'; foundAmt = 1 + (Math.random() < 0.4 ? 1 : 0); }
+  if (roll < 0.16) { foundId = 'berries'; foundAmt = 2; }
+  else if (roll < 0.30) { foundId = 'stone'; foundAmt = 1 + (Math.random() < 0.4 ? 1 : 0); }
   else if (roll < 0.56) { foundId = 'planks'; foundAmt = 1 + (Math.random() < 0.4 ? 1 : 0); }
   else if (roll < 0.78) { foundId = 'raw_food'; foundAmt = 1; }
   else if (roll < 0.94) { foundId = 'cloth'; foundAmt = 1 + (Math.random() < 0.35 ? 1 : 0); }
@@ -1653,9 +1748,9 @@ function trySleep(bed = null) {
     showToast('Вы ещё полны сил.');
     return;
   }
-  // Advance ~5 in-game hours safely!
+  // Advance time in a solo game.
   const prevTime = worldStats.timeOfDay;
-  worldStats.timeOfDay = (worldStats.timeOfDay + 5 / 24) % 1.0;
+  if (!party) worldStats.timeOfDay = (worldStats.timeOfDay + 5 / 24) % 1.0;
   if (worldStats.timeOfDay < prevTime) {
     worldStats.day++;
     worldStats.announcedNight = false;
@@ -1671,7 +1766,7 @@ function trySleep(bed = null) {
   player.thirst = Math.max(0, player.thirst - 15);
   sound.consume();
   performSave(true);
-  showToast('Вы поспали 5 часов. Бодрость и силы восстановлены!');
+  showToast(party ? 'Вы отдохнули. Бодрость и силы восстановлены.' : 'Вы поспали 5 часов. Бодрость и силы восстановлены!');
 }
 
 function breakBlock(x, y, z, blockId) {
@@ -1680,6 +1775,8 @@ function breakBlock(x, y, z, blockId) {
 
   if (info.isBed) {
     world.breakBed(x,y,z);
+  } else if (info.isChest) {
+    world.breakChest(x, y, z);
   } else if (info.isDoor) {
     world.breakDoorPair(x, y, z);
   } else {
@@ -1687,14 +1784,15 @@ function breakBlock(x, y, z, blockId) {
   }
   const blockKey = `${x},${y},${z}`;
   lootedShelves.delete(blockKey);
-  if (info.isChest && chestStorage.has(blockKey)) {
-    const stored = chestStorage.get(blockKey);
+  const storageKey = info.isShelf ? 'shelf:' + blockKey : blockKey;
+  if ((info.isChest || info.isShelf) && chestStorage.has(storageKey)) {
+    const stored = chestStorage.get(storageKey);
     for (const s of stored) {
       if (s && ITEMS[s.id]) {
         dropMgr.spawn(s.id, s.count, x + 0.5, y + 0.5, z + 0.5, { notify: true, ammo: s.ammo || 0 });
       }
     }
-    chestStorage.delete(blockKey);
+    chestStorage.delete(storageKey);
   }
   worldStats.blocksMined++;
   zombieMgr.alertNear(player.pos, 9);
@@ -1702,6 +1800,9 @@ function breakBlock(x, y, z, blockId) {
   particles.burst(new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5), 0x8f7958, 12, 3.2);
 
   // Spawn physical Minecraft-style spinning 3D drops!
+  if ((blockId === BLOCK.WRECK_TRUNK_X || blockId === BLOCK.WRECK_TRUNK_Z) && Math.random() < .20) {
+    dropMgr.spawn('fuel_can', 1, x + .5, y + .45, z + .5, { notify: true });
+  }
   if (info.isCrate) {
     const drops = inventory.rollCrateLoot(false);
     for (const d of drops) {
@@ -1846,7 +1947,7 @@ function handleRightClick() {
 
   // 1e. Storage Chest (ПКМ по сундуку — открыть хранилище!)
   if (hit && BLOCK_INFO[hit.blockId]?.isChest) {
-    openChest(`${hit.x},${hit.y},${hit.z}`);
+    openChest(hit.x, hit.y, hit.z);
     return;
   }
 
@@ -1904,6 +2005,7 @@ function handleRightClick() {
       }
     } else {
       world.setBlock(px, py, pz, item.blockId);
+      if (item.blockId === BLOCK.CHEST) world.joinChest(px, py, pz);
     }
     inventory.consumeSelected(1);
     gainSkillXp('carpentry', 6);
@@ -1918,6 +2020,20 @@ function useConsumable(index) {
   const slot = inventory.slots[index];
   const item = slot ? ITEMS[slot.id] : null;
   if (item?.type !== 'consumable') return false;
+  if (item.fuel) {
+    const car = fleet.driver || fleet.nearest(player.pos, 3.2);
+    if (!car || Math.abs(car.speed) > .7 || car.fuel >= 100) {
+      showToast('Нужна припаркованная машина с неполным баком.');
+      return false;
+    }
+    car.fuel = Math.min(100, car.fuel + item.fuel);
+    inventory.consumeSlot(index);
+    fleet.remember(car);
+    world.claimedParking.add(car.id);
+    updateHotbarUI();
+    showToast('Бак заправлен до ' + Math.round(car.fuel) + '%.');
+    return true;
+  }
   let used = false;
   const maxHp = pz.getMaxHp();
 
@@ -2084,13 +2200,13 @@ function renderMoodles() {
 
 // ---------------- DAY / NIGHT & LIGHTING ----------------
 function updateDayNight(dt) {
-  atmosphere.advanceWeather(dt, (weather) => {
+  if (!party) atmosphere.advanceWeather(dt, (weather) => {
     showToast(weather.warn || 'Погода прояснилась.');
   });
   const prevTime = worldStats.timeOfDay;
   worldStats.timeOfDay = (worldStats.timeOfDay + dt / DAY_LENGTH_SECONDS) % 1.0;
 
-  if (worldStats.timeOfDay < prevTime) {
+  if (!party && worldStats.timeOfDay < prevTime) {
     worldStats.day++;
     worldStats.announcedNight = false;
     showToast(`Наступил День ${worldStats.day}!`);
@@ -2285,13 +2401,19 @@ function updateDayNight(dt) {
 // ---------------- MAIN LOOP ----------------
 let lastTime = performance.now();
 
+function roomPlayerState(moving) {
+  return { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, face: player.face, crouch: player.crouching,
+    moving, alive: player.hp > 0, held: inventory.getSelectedItem()?.id,
+    backpack: inventory.backpack };
+}
+
 function tick(now) {
   requestAnimationFrame(tick);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
   // Live panoramic camera while on main menu / char create / exit
-  if (appState === 'menu' || appState === 'charcreate' || appState === 'exit' ||
+  if (appState === 'menu' || appState === 'charcreate' || appState === 'multiplayer' || appState === 'exit' ||
       (appState === 'settings' && settingsReturnTo === 'menu')) {
     worldStats.menuAngle += dt * 0.14;
     atmosphere.update(dt, player.pos, 1, 0);
@@ -2306,6 +2428,7 @@ function tick(now) {
   }
 
   if (appState === 'gameover') {
+    party?.update(dt, roomPlayerState(false));
     renderer.render(scene, renderCamera);
     return;
   }
@@ -2649,10 +2772,10 @@ function tick(now) {
       el.targetInfo.classList.remove('hidden');
     } else if (bInfo?.isShelf) {
       const shelfKey = `${target.x},${target.y},${target.z}`;
-      el.targetInfo.textContent = lootedShelves.has(shelfKey) ? 'Стеллаж (пусто)' : '[ПКМ] Обыскать стеллаж';
+      el.targetInfo.textContent = lootedShelves.has(shelfKey) ? '[ПКМ] Открыть стеллаж' : '[ПКМ] Обыскать стеллаж';
       el.targetInfo.classList.remove('hidden');
     } else if (bInfo?.isChest) {
-      el.targetInfo.textContent = '[ПКМ] Открыть сундук (18 слотов)';
+      el.targetInfo.textContent = world.chestParts(target.x, target.y, target.z).length === 2 ? '[ПКМ] Двойной сундук' : '[ПКМ] Открыть сундук';
       el.targetInfo.classList.remove('hidden');
     } else if (bInfo?.isFurnace) {
       el.targetInfo.textContent = '[ПКМ] Печка (готовка / переплавка металла)';
@@ -2683,7 +2806,7 @@ function tick(now) {
     targetInfo.isChest || targetInfo.isFurnace || targetInfo.isWorkbench || targetInfo.isCrate);
   if (nearbyCar && !driving && !isActionable) {
     const repairPrompt = held?.canRepair && nearbyCar.condition < 100 ? ' • [ПКМ] Починить (1 металл)' : '';
-    el.targetInfo.textContent = `Enter — сесть в машину • ⛽ ${Math.round(nearbyCar.fuel)}% • 🔧 ${Math.round(nearbyCar.condition)}%${repairPrompt}`;
+    el.targetInfo.textContent = `Enter — сесть • K — вещи • ⛽ ${Math.round(nearbyCar.fuel)}% • 🔧 ${Math.round(nearbyCar.condition)}%${repairPrompt}`;
     el.targetInfo.classList.remove('hidden');
   } else if (driving) {
     el.targetInfo.classList.add('hidden');
@@ -2779,12 +2902,19 @@ function tick(now) {
   // 6. Infinite World Chunk Streaming + Zombies + 3D Drops + Particles
   world.updateAround(player.pos.x, player.pos.z, 2);
   el.hudCoords.textContent = `Координаты: X ${Math.floor(player.pos.x)}, Z ${Math.floor(player.pos.z)}`;
+  const villageHint = document.querySelector('#hud-village');
+  villageHint.hidden = world.generatorVersion < 6;
+  if (!villageHint.hidden) {
+    const distance = Math.round(Math.hypot(VILLAGE.x - player.pos.x, VILLAGE.z - player.pos.z));
+    villageHint.textContent = distance < 24 ? 'Деревня' : 'Деревня · шоссе на север · ' + distance + ' м';
+  }
 
   const stealthFactor = Math.max(
     0.35,
     1 - pz.getSkillLevel('sneaking') * 0.10 - (pz.getProfession().stealthBonus || 0)
   );
-  const nearbyThreats = zombieMgr.update(
+  party?.update(dt, roomPlayerState(moving));
+  const nearbyThreats = party ? zombieMgr.zombies.filter(z => z.group.position.distanceTo(player.pos) < 11).length : zombieMgr.update(
     dt,
     player.pos,
     isNight,
@@ -3072,7 +3202,7 @@ window.addEventListener('keydown', (e) => {
       resumePlay();
     } else if (appState === 'settings') {
       setAppState(settingsReturnTo);
-    } else if (appState === 'charcreate') {
+    } else if (appState === 'charcreate' || appState === 'multiplayer') {
       setAppState('menu');
     } else if (appState === 'playing') {
       setAppState('paused');
@@ -3163,6 +3293,12 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.code === 'KeyK') {
+    const car = fleet.driver || fleet.nearest(player.pos);
+    if (car && Math.abs(car.speed) < .7) openVehicleStorage(car, fleet.driver ? 'glove' : 'trunk');
+    else if (car) showToast('Остановите машину, чтобы открыть вещи.');
+    return;
+  }
   if (fleet.driver) {
     const car = fleet.driver;
     if (e.code === 'KeyN') {
@@ -3251,6 +3387,32 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', clearInput);
 
 // ---------------- MENU BUTTONS ----------------
+async function connectRoom(action) {
+  if (joiningRoom) return;
+  joiningRoom = true;
+  const code = document.querySelector('#net-room').value.trim().toUpperCase();
+  const name = document.querySelector('#net-name').value.trim();
+  netStatus.textContent = 'Подключение…';
+  try {
+    const room = await roomRequest(action, { code, name }, AbortSignal.timeout(8000));
+    if (appState !== 'multiplayer') {
+      roomRequest('leave', { code: room.code, token: room.token }).catch(() => {});
+      return;
+    }
+    netStatus.textContent = '';
+    startNewGame(selectedProf, Array.from(selectedTraits), room);
+  } catch (error) {
+    netStatus.textContent = error.message;
+  } finally {
+    joiningRoom = false;
+  }
+}
+
+document.querySelector('#btn-multiplayer').addEventListener('click', () => setAppState('multiplayer'));
+document.querySelector('#pause-room-code').addEventListener('focus', event => event.target.select());
+document.querySelector('#net-back').addEventListener('click', () => setAppState('menu'));
+document.querySelector('#net-create').addEventListener('click', () => connectRoom('create'));
+document.querySelector('#net-join').addEventListener('click', () => connectRoom('join'));
 el.btnNewGame.addEventListener('click', () => setAppState('charcreate'));
 el.btnCharBack.addEventListener('click', () => setAppState('menu'));
 el.btnCharStart.addEventListener('click', () => startNewGame(selectedProf, Array.from(selectedTraits)));
@@ -3292,7 +3454,7 @@ el.btnPauseSettings.addEventListener('click', () => {
   setAppState('settings');
 });
 el.btnToMain.addEventListener('click', () => {
-  if (performSave(true)) setAppState('menu');
+  if (party || performSave(true)) setAppState('menu');
   else showToast('Не удалось сохранить игру.');
 });
 
@@ -3301,27 +3463,15 @@ if (el.btnCloseChest) el.btnCloseChest.addEventListener('click', resumePlay);
 if (el.btnUnequipBag) el.btnUnequipBag.addEventListener('click', unequipPlayerBackpack);
 if (el.btnChestTakeAll) {
   el.btnChestTakeAll.addEventListener('click', () => {
-    if (!activeChestKey) return;
-    const chest = getOrCreateChest(activeChestKey);
-    let movedAny = false;
-    for (let i = 0; i < CHEST_SIZE; i++) {
-      const s = chest[i];
-      if (!s) continue;
-      const taken = inventory.addItem(s.id, s.count, s.ammo || 0);
-      if (taken > 0) {
-        movedAny = true;
-        s.count -= taken;
-        if (s.count <= 0) chest[i] = null;
+    if (!openStorage) return;
+    let moved = false;
+    for (const slots of openStorage.parts) {
+      for (let i = 0; i < slots.length; i++) {
+        if (takeFromStorage(slots, i)) moved = true;
       }
     }
-    if (movedAny) {
-      sound.pickup();
-      updateHotbarUI();
-      updateWeaponHUD();
-      renderChestModal();
-    } else {
-      showToast('Сундук пуст или рюкзак полон.');
-    }
+    if (moved) storageChanged();
+    else showToast('Хранилище пусто или рюкзак полон.');
   });
 }
 el.btnUseItem.addEventListener('click', () => {
@@ -3340,7 +3490,16 @@ el.btnDropItem.addEventListener('click', () => {
   renderInventoryModal();
 });
 
-el.btnRestart.addEventListener('click', () => startNewGame());
+el.btnRestart.addEventListener('click', () => {
+  if (party) {
+    document.querySelector('#net-room').value = party.info.code;
+    party.close();
+    party = null;
+    partyStatus.classList.add('hidden');
+    setAppState('multiplayer');
+    connectRoom('join');
+  } else startNewGame();
+});
 el.btnGoMain.addEventListener('click', () => setAppState('menu'));
 
 // ---------------- BOOTSTRAP ----------------

@@ -19,6 +19,8 @@
       <div class="hud-badge" id="hud-day">День 1 • 08:00</div>
       <div class="hud-badge" id="hud-weather">Погода: Ясно ☀</div>
       <div class="hud-badge" id="hud-coords">Координаты: X 8, Z 8</div>
+      <div id="hud-village" class="hud-badge" hidden></div>
+      <div id="party-status" class="hud-badge hidden"></div>
       <div class="hud-badge" id="hud-kills">Зомби убито: 0</div>
       <div class="hud-badge" id="hud-flashlight">Фонарик [F]: ВЫКЛ</div>
     </div>
@@ -43,6 +45,7 @@
         <div><b>Enter</b> — сесть / выйти • <b>N</b> — двиг. • <b>F</b> — фары • <b>Q</b> — сигнал</div>
         <div><b>Пробел</b> — тормоз • <b>F5</b> — вид (1-е/3-е/лицо) • <b>U</b> — лицо</div>
         <div><b>J</b> — подобрать • <b>E</b> — крафт • <b>T</b> — тело • <b>R/B/M</b></div>
+        <div><b>K</b> — бардачок и багажник припаркованной машины</div>
       </div>
     </div>
 
@@ -135,11 +138,31 @@
       <div class="menu-buttons">
         <button id="btn-continue" class="btn primary hidden">Продолжить</button>
         <button id="btn-new-game" class="btn primary">Новая игра</button>
+        <button id="btn-multiplayer" class="btn">Мультиплеер</button>
         <button id="btn-main-settings" class="btn">Настройки</button>
         <button id="btn-exit" class="btn danger">Выход</button>
       </div>
       <div class="menu-tip">
         Совет: ищите жёлтые ящики с припасами в руинах, укрепляйте убежище баррикадами до темноты и включайте фонарик на <b>F</b>!
+      </div>
+    </div>
+  </div>
+
+  <div id="menu-multiplayer" class="screen hidden">
+    <div class="panel menu-box radio-panel">
+      <h2>Связь с группой</h2>
+      <p>Откройте игру с одного сервера и передайте друзьям код комнаты.</p>
+      <label for="net-name">Позывной</label>
+      <input id="net-name" maxlength="20" autocomplete="nickname" value="Выживший">
+      <div class="radio-join">
+        <label for="net-room">Код комнаты</label>
+        <input id="net-room" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
+        <button id="net-join" class="btn" type="button">Войти</button>
+      </div>
+      <p id="net-status" role="status"></p>
+      <div class="radio-actions">
+        <button id="net-back" class="btn" type="button">Назад</button>
+        <button id="net-create" class="btn primary" type="button">Создать комнату</button>
       </div>
     </div>
   </div>
@@ -178,6 +201,7 @@
   <div id="menu-pause" class="screen hidden">
     <div class="panel menu-box">
       <h2>ПАУЗА</h2>
+      <label id="pause-room" hidden>Код комнаты <input id="pause-room-code" readonly aria-label="Код комнаты"></label>
       <div class="menu-buttons">
         <button id="btn-resume" class="btn primary">Продолжить</button>
         <button id="btn-save" class="btn">Сохранить игру</button>
@@ -286,19 +310,20 @@
   <div id="menu-chest" class="screen hidden">
     <div class="panel inv-panel chest-panel">
       <div class="inv-header">
-        <h2 style="margin:0; font-size:20px; color:#f0c254;">📦 СУНДУК (кликните по предмету для переноса)</h2>
+        <h2 id="storage-title">Сундук</h2>
         <div style="display:flex; gap:8px;">
           <button id="btn-chest-take-all" class="btn small primary" type="button">Забрать всё</button>
           <button id="btn-close-chest" class="btn small" type="button">Закрыть [E]</button>
         </div>
       </div>
+      <div id="storage-tabs" class="storage-tabs hidden"></div>
       <div class="chest-body">
         <div>
-          <div class="section-title">Хранилище сундука (18 слотов)</div>
+          <div id="storage-capacity" class="section-title"></div>
           <div id="chest-grid" class="inv-grid chest-grid"></div>
         </div>
         <div>
-          <div class="section-title">Ваш инвентарь (клик — положить в сундук)</div>
+          <div id="storage-inventory-title" class="section-title">Ваш инвентарь</div>
           <div id="chest-player-grid" class="inv-grid chest-player-grid"></div>
         </div>
       </div>

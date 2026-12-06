@@ -2,7 +2,7 @@ import { BLOCK, CHUNK_SIZE, WORLD_SIZE_Y } from './constants.js';
 import { buildLegacyCityBlock } from './city-legacy.js';
 
 export const CITY_GROUND = 6;
-export const CITY_GENERATOR_VERSION = 5;
+export const CITY_GENERATOR_VERSION = 6;
 export const ANTIGRAVITY_CITY_VERSION = 4;
 const ANTIGRAVITY_WORLD_HEIGHT = 36;
 
@@ -17,6 +17,8 @@ export function worldHeight(version) {
   return version <= 3 ? 28 : version === ANTIGRAVITY_CITY_VERSION ? ANTIGRAVITY_WORLD_HEIGHT : WORLD_SIZE_Y;
 }
 export const CITY_BASE = { x: 1, z: 1 };
+export const VILLAGE = { x: 8, z: -115 };
+const COUNTRY_START = -96;
 
 const STREET_INTERVAL = 32;
 const STREET_OFFSET = 8;
@@ -467,6 +469,61 @@ function park(set, x0, z0, x1, z1, starter, rand, version) {
   }
 }
 
+function paintVillage(set, randomAt) {
+  const rng = randomAt(173, -81);
+  const cottage = () => .14;
+  for (const [x, z, front] of [[-9,-116,'east'],[-8,-130,'east'],[17,-111,'west'],[19,-128,'west']]) {
+    const lot = randomAt(x - 50, z + 21);
+    buildLot(set, x, z, x + 8, z + 8, front, 'homes', 1, lot, 6, cottage);
+    const pathZ = z + 4;
+    const from = front === 'east' ? x + 9 : 11;
+    const to = front === 'east' ? 5 : x - 1;
+    for (let px = from; px <= to; px++) set(px, CITY_GROUND, pathZ, BLOCK.SIDEWALK);
+  }
+  buildLot(set, -11, -148, -3, -140, 'east', 'workshop', 1, rng, 6, rng);
+  for (let x = -2; x <= 5; x++) set(x, CITY_GROUND, -144, BLOCK.SIDEWALK);
+  for (let x = 17; x <= 29; x++) {
+    for (let z = -147; z <= -137; z++) {
+      if (z === -137 || z === -147 || x === 17 || x === 29) {
+        if (!(x === 17 && z === -142)) set(x, FIRST_FLOOR, z, BLOCK.BARRICADE);
+      } else {
+        set(x, CITY_GROUND, z, x % 3 ? BLOCK.DIRT : BLOCK.GRASS_DEAD);
+        if (x % 3 === 0 && rng() < .58) set(x, FIRST_FLOOR, z, BLOCK.JUNGLE_BUSH);
+      }
+    }
+  }
+  set(14, FIRST_FLOOR, -116, BLOCK.CRATE);
+  set(13, FIRST_FLOOR, -116, BLOCK.WORKBENCH);
+  set(15, FIRST_FLOOR, -116, BLOCK.CHEST);
+  set(15, FIRST_FLOOR, -117, BLOCK.CHEST);
+  set(12, FIRST_FLOOR, -118, BLOCK.VILLAGE_SIGN);
+}
+
+function buildCountryChunk(originX, originZ, set, randomAt) {
+  const cx = Math.floor(originX / CHUNK_SIZE), cz = Math.floor(originZ / CHUNK_SIZE);
+  for (let bx = cx - 1; bx <= cx + 1; bx++) {
+    for (let bz = cz - 1; bz <= cz + 1; bz++) {
+      if (bz * CHUNK_SIZE >= COUNTRY_START) continue;
+      const rng = randomAt(bx + 352, bz + 524);
+      for (let i = 0; i < 10; i++) {
+        const x = bx * CHUNK_SIZE + 1 + Math.floor(rng() * 14);
+        const z = bz * CHUNK_SIZE + 1 + Math.floor(rng() * 14);
+        if (Math.abs(x - VILLAGE.x) < 5 || (x >= -14 && x <= 32 && z >= -150 && z <= -100)) continue;
+        addTree(set, x, FIRST_FLOOR, z, true, rng, WORLD_SIZE_Y, i < 2);
+        if (rng() < .5) set(x + 1, FIRST_FLOOR, z, BLOCK.JUNGLE_BUSH);
+      }
+    }
+  }
+  if (originX >= -32 && originX <= 32 && originZ >= -160 && originZ <= -96) paintVillage(set, randomAt);
+}
+
+function streetWreck(set, x, z, alongX) {
+  const parts = alongX
+    ? [BLOCK.WRECK_HOOD_X, BLOCK.WRECK_CABIN_X, BLOCK.WRECK_TRUNK_X]
+    : [BLOCK.WRECK_HOOD_Z, BLOCK.WRECK_CABIN_Z, BLOCK.WRECK_TRUNK_Z];
+  parts.forEach((block, i) => set(x + (alongX ? i : 0), FIRST_FLOOR, z + (alongX ? 0 : i), block));
+}
+
 function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
   const x = STREET_OFFSET + bx * STREET_INTERVAL;
   const z = STREET_OFFSET + bz * STREET_INTERVAL;
@@ -536,6 +593,18 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
     }
   }
   set(x + 16, FIRST_FLOOR, z + 24, BLOCK.DUMPSTER);
+  if (version >= 6) {
+    const overgrowth = randomAt(bx + 222, bz - 197);
+    streetWreck(set, x + 7 + Math.floor(overgrowth() * 4), z, true);
+    if (overgrowth() < .74) streetWreck(set, x, z + 17 + Math.floor(overgrowth() * 4), false);
+    if (overgrowth() < .55) streetWreck(set, x + 23, z, true);
+    if (overgrowth() < .72 || isStarterBlock) {
+      const tx = x + 25 + Math.floor(overgrowth() * 2), tz = z + 2;
+      addTree(set, tx, FIRST_FLOOR, tz, true, overgrowth, worldHeight(version));
+      set(tx, CITY_GROUND, tz, BLOCK.GRASS_DEAD);
+    }
+    if (bx === 0 && bz <= 0 && bz >= -3) set(x + 4, FIRST_FLOOR, z + 9, BLOCK.VILLAGE_SIGN);
+  }
 }
 
 export function generateCityChunk(originX, originZ, setLocal, randomAt, version = CITY_GENERATOR_VERSION, registerCar) {
@@ -543,10 +612,20 @@ export function generateCityChunk(originX, originZ, setLocal, randomAt, version 
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
       setLocal(lx, 0, lz, BLOCK.BEDROCK);
       for (let y = 1; y < CITY_GROUND; y++) setLocal(lx, y, lz, y <= 3 ? BLOCK.STONE : BLOCK.DIRT);
-      setLocal(lx, CITY_GROUND, lz, citySurface(originX + lx, originZ + lz));
+      const x = originX + lx, z = originZ + lz;
+      const surface = version >= 6 && z < COUNTRY_START
+        ? Math.abs(x - VILLAGE.x) <= 2 ? BLOCK.DIRT : BLOCK.GRASS_DEAD
+        : citySurface(x, z);
+      setLocal(lx, CITY_GROUND, lz, surface);
     }
   }
   const set = (x, y, z, block) => setLocal(x - originX, y, z - originZ, block);
+  if (version >= 6 && originZ < COUNTRY_START) {
+    buildCountryChunk(originX, originZ, (x, y, z, block) => {
+      if (z < COUNTRY_START) set(x, y, z, block);
+    }, randomAt);
+    return;
+  }
   const firstX = Math.floor((originX - STREET_OFFSET) / STREET_INTERVAL);
   const firstZ = Math.floor((originZ - STREET_OFFSET) / STREET_INTERVAL);
   const lastX = Math.floor((originX + CHUNK_SIZE - 1 - STREET_OFFSET) / STREET_INTERVAL);

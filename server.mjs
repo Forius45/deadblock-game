@@ -2,6 +2,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { exec } from 'node:child_process';
+import { networkInterfaces } from 'node:os';
+import { handleMultiplayer } from './multiplayer-server.mjs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,8 +20,9 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+  if (urlPath.startsWith('/api/') && await handleMultiplayer(req, res, urlPath)) return;
   let filePath = path.resolve(SERVE_DIR, `.${urlPath}`);
   const relative = path.relative(SERVE_DIR, filePath);
   const outside = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
@@ -38,10 +41,16 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const PORT = 4173;
+const PORT = Number(process.env.DEADBLOCK_PORT || 4173);
+const lan = process.argv.includes('--lan');
 const url = `http://127.0.0.1:${PORT}`;
 
 server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE' && lan) {
+    console.error('Порт уже занят. Закройте другое окно сервера или задайте DEADBLOCK_PORT.');
+    process.exitCode = 1;
+    return;
+  }
   if (err.code === 'EADDRINUSE') {
     console.log(`Сервер игры уже запущен на ${url}. Открываю браузер...`);
     if (!process.env.NO_OPEN) {
@@ -52,10 +61,17 @@ server.on('error', (err) => {
   throw err;
 });
 
-server.listen(PORT, '127.0.0.1', () => {
+server.listen(PORT, lan ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`==============================================`);
   console.log(`  МЁРТВЫЙ БЛОК запущен: ${url}`);
-  console.log(`  Не закрывайте это окно во время игры.`);
+  if (lan) {
+    for (const addresses of Object.values(networkInterfaces())) {
+      for (const address of addresses) {
+        if (address.family === 'IPv4' && !address.internal) console.log(`  Адрес для друзей: http://${address.address}:${PORT}`);
+      }
+    }
+  }
+  console.log('  Не закрывайте это окно во время игры.');
   console.log(`==============================================`);
   if (!process.env.NO_OPEN) {
     exec(`start "" "${url}"`);

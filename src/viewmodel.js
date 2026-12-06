@@ -177,6 +177,18 @@ export class ViewModel3D {
       box(0.18, 0.13, 0.06, 0, -0.05, 0.08, c);
       box(0.25, 0.06, 0.14, 0, 0.12, 0.01, 0x2d312e);
       for (const x of [-0.07, 0.07]) box(0.03, 0.22, 0.04, x, 0.02, -0.08, 0x2d312e);
+    } else if (item.id === 'fuel_can') {
+      box(.18,.20,.095,0,-.01,0,0xa44331);
+      box(.10,.032,.036,-.01,.111,0,0xb9563a);
+      box(.045,.045,.050,.065,.104,0,0x514d42);
+      box(.029,.12,.008,0,-.01,.05,0xcf7150);
+    } else if (item.id === 'coffee') {
+      this.addCylinder(group,.064,.21,0,0x9b583e);
+      box(.12,.05,.12,0,.118,0,0x899399);
+    } else if (item.id === 'jerky' || item.id === 'berries') {
+      const colors = item.id === 'jerky' ? [0x98583a,0x7e4130] : [0x99486c,0xb76280];
+      box(.11,.087,.13,-.035,-.029,0,colors[0]);
+      box(.08,.079,.09,.059,.018,.02,colors[1]);
     } else if (item.id === 'raw_food') {
       box(0.20, 0.09, 0.18, 0, 0, 0, 0x9a5048);
       box(0.15, 0.032, 0.14, 0.01, 0.059, 0.01, 0xb47468);
@@ -305,6 +317,36 @@ export class ViewModel3D {
       this.addBox(h, 0.075, 0.075, 0.05, 0, 0.30, -0.14, 0xbcc6d4); // hammer face
       this.addBox(h, 0.06, 0.05, 0.09, 0, 0.28, 0.12, 0x525963, -0.45, 0, 0); // claw
       g.add(h);
+    } else if (item.id === 'machete' || item.id === 'bat') {
+      const tool = new THREE.Group();
+      tool.position.set(.42, -.34, -.64);
+      tool.rotation.set(.25, -.28, -.22);
+      this.addBox(tool, .11, .19, .12, 0, -.08, .02, GLOVE);
+      this.addBox(tool, .058, .22, .075, 0, .02, 0, 0x624024);
+      if (item.id === 'machete') {
+        this.addBox(tool, .035, .49, .12, 0, .32, -.01, 0x89969b);
+        this.addBox(tool, .018, .46, .025, 0, .32, -.083, 0xd4dce0);
+      } else {
+        this.addBox(tool, .083, .49, .088, 0, .32, 0, 0x916841);
+        for (let i = 0; i < 5; i++) this.addBox(tool, .13, .018, .022, 0, .31 + i * .055, 0, 0x9eacae, 0, i, .15);
+      }
+      g.add(tool);
+    } else if (item.id === 'revolver' || item.id === 'carbine') {
+      const long = item.id === 'carbine';
+      const gun = new THREE.Group();
+      gun.position.set(.32, -.28, -.56);
+      this.addBox(gun, .093, .106, long ? .39 : .21, 0, .035, 0, 0x555c61);
+      this.addBox(gun, .046, .052, long ? .62 : .29, 0, .057, long ? -.44 : -.20, 0x353e47);
+      this.addBox(gun, .084, .18, .10, 0, -.09, .075, 0x70462d, .23, 0, 0);
+      if (long) {
+        this.addBox(gun, .089, .08, .48, 0, -.02, -.11, 0x815033);
+        this.addBox(gun, .087, .13, .30, 0, -.02, .26, 0x65412a);
+        this.addBox(gun, .059, .059, .16, 0, .129, -.06, 0x383c41);
+      } else this.addBox(gun, .12, .11, .137, 0, .049, -.046, 0x7c8388);
+      this.addBox(gun, .12, .116, .12, 0, -.12, .11, GLOVE);
+      muzzle = this.makeMuzzleFlash(0, .06, long ? -.78 : -.36, .93);
+      gun.add(muzzle);
+      g.add(gun);
     } else if (item.id === 'knife') {
       // True 3D Silent Hunting Knife!
       const k = new THREE.Group();

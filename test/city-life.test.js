@@ -321,3 +321,33 @@ test('wildlife can spawn under trees and stays out of covered rooms', () => {
   world.setBlock(9, 11, 12, BLOCK.CONCRETE);
   assert.equal(wildlife.spawnAnimal(9.5, 12.5, 'deer_doe'), null);
 });
+
+
+test('double chests pair across chunk boundaries and the unbroken half keeps its original position', () => {
+  const { world } = city();
+  world.setBlock(15, 7, 11, BLOCK.CHEST);
+  world.setBlock(16, 7, 11, BLOCK.CHEST);
+  world.joinChest(16, 7, 11);
+  assert.deepEqual(world.chestParts(16, 7, 11), [[15, 7, 11], [16, 7, 11]]);
+  world.setBlock(17, 7, 11, BLOCK.CHEST);
+  world.joinChest(17, 7, 11);
+  assert.deepEqual(world.chestParts(17, 7, 11), [[17, 7, 11]]);
+  world.breakChest(15, 7, 11);
+  assert.equal(world.getBlock(15, 7, 11), BLOCK.AIR);
+  assert.equal(world.getBlock(16, 7, 11), BLOCK.CHEST);
+});
+
+test('street wrecks and trees leave a route north into the village', () => {
+  const { world } = city();
+  for (let z = -10; z < 0; z++) for (let x = -1; x <= 2; x++) world.generateChunkData(x, z);
+  assert.equal(world.getBlock(12, 7, -15), BLOCK.VILLAGE_SIGN);
+  assert.equal(world.getBlock(13, 7, -116), BLOCK.WORKBENCH);
+  assert.equal(world.getBlock(15, 7, -116), BLOCK.CHEST);
+  assert.equal(world.getBlock(8, 6, -116), BLOCK.DIRT);
+  assert.ok([...world.chunkData.values()].some(chunk => chunk.blocks.includes(BLOCK.WRECK_CABIN_X)));
+  assert.ok([33, 34].some(x => world.getBlock(x, 7, 10) === BLOCK.WOOD_LOG));
+  for (let z = -116; z <= 8; z++) {
+    assert.ok(world.isSolid(7, 6, z));
+    assert.ok(!world.isSolid(7, 7, z) && !world.isSolid(7, 8, z), 'blocked northbound route at ' + z);
+  }
+});
