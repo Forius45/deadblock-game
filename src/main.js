@@ -266,6 +266,7 @@ const player = {
   hunger: 100,
   thirst: 100,
   stamina: 100,
+  exhausted: false, // prevents sprint-flickering at low stamina!
   fatigue: 100, // 100 = rested, 0 = exhausted (Project Zomboid)
   bleeding: false,
   infected: false,
@@ -496,6 +497,7 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   player.hunger = 100;
   player.thirst = 100;
   player.stamina = 100;
+  player.exhausted = false;
   player.fatigue = 100;
   player.bleeding = false;
   player.infected = false;
@@ -1124,7 +1126,9 @@ function tryMeleeAttack(item) {
   const origin = camera.position.clone();
   const dir = getCameraDir();
   const blockHit = world.raycast(origin, dir, range);
-  const zHit = zombieMgr.raycastHit(origin, dir, blockHit ? blockHit.dist : range);
+  // Generous 0.25 tie-breaker so attacking a zombie on a lower block ALWAYS hits the zombie instead of digging beneath it!
+  const zMaxDist = blockHit ? Math.min(range, blockHit.dist + 0.25) : range;
+  const zHit = zombieMgr.raycastHit(origin, dir, zMaxDist);
   if (zHit) {
     player.attackCooldown = item?.cooldown || 0.42;
     player.swingT = 1.0;
@@ -1318,6 +1322,45 @@ function handleRightClick() {
   }
 
   if (hit && BLOCK_INFO[hit.blockId]?.isDoor) {
+    const dInfo = BLOCK_INFO[hit.blockId];
+    const baseY = dInfo.doorHalf === 'top' ? hit.y - 1 : hit.y;
+    const willClose = hit.blockId === BLOCK.DOOR_OPEN || hit.blockId === BLOCK.DOOR_TOP_OPEN;
+
+    // Prevent getting stuck inside a door when closing it while standing in the doorway!
+    if (willClose && (blockOverlapsPlayer(hit.x, baseY, hit.z) || blockOverlapsPlayer(hit.x, baseY + 1, hit.z))) {
+      const wallAlongX =
+        (world.isSolid(hit.x - 1, baseY, hit.z) && !BLOCK_INFO[world.getBlock(hit.x - 1, baseY, hit.z)]?.isDoor) ||
+        (world.isSolid(hit.x + 1, baseY, hit.z) && !BLOCK_INFO[world.getBlock(hit.x + 1, baseY, hit.z)]?.isDoor);
+      const candidates = wallAlongX
+        ? [
+            [hit.x + 0.5, hit.z + 1.38],
+            [hit.x + 0.5, hit.z - 0.38],
+          ]
+        : [
+            [hit.x + 1.38, hit.z + 0.5],
+            [hit.x - 0.38, hit.z + 0.5],
+          ];
+      // Pick closest non-colliding exit side outside the doorway
+      candidates.sort(
+        (a, b) =>
+          Math.hypot(a[0] - player.pos.x, a[1] - player.pos.z) -
+          Math.hypot(b[0] - player.pos.x, b[1] - player.pos.z)
+      );
+      let pushedOut = false;
+      for (const [tx, tz] of candidates) {
+        if (!playerCollides(tx, player.pos.y, tz)) {
+          player.pos.x = tx;
+          player.pos.z = tz;
+          pushedOut = true;
+          break;
+        }
+      }
+      if (!pushedOut) {
+        showToast('Отойдите из дверного проёма, чтобы закрыть дверь!');
+        return;
+      }
+    }
+
     world.toggleDoor(hit.x, hit.y, hit.z);
     sound.doorToggle();
     return;
@@ -1425,6 +1468,12 @@ function handleRightClick() {
     const bInfo = BLOCK_INFO[item.blockId];
     if (bInfo?.solid && blockOverlapsPlayer(px, py, pz)) return;
 
+    // Campfire CANNOT be placed indoors (under a roof!)
+    if (item.blockId === BLOCK.CAMPFIRE && world.isUnderRoof(px + 0.5, py, pz + 0.5)) {
+      showToast('🔥 Костёр нельзя ставить в доме (под крышей)! Поставьте его на улице.');
+      return;
+    }
+
     if (item.id === 'door') {
       if (blockOverlapsPlayer(px, py + 1, pz)) return;
       if (!world.placeDoor(px, py, pz)) {
@@ -1444,7 +1493,12 @@ function handleRightClick() {
 }
 
 function handlePlayerDamage(amount, reason = 'Вас растерзали зомби.', fromZombie = false) {
-  if (appState !== 'playing') return;
+  const isLiveSession =
+    appState === 'playing' ||
+    appState === 'inventory' ||
+    appState === 'paused' ||
+    appState === 'settings';
+  if (!isLiveSession) return;
   player.hp = Math.max(0, player.hp - amount);
   player.hurtFlash = 0.85;
   player.screenShake = Math.max(player.screenShake, 0.22);
@@ -1456,6 +1510,9 @@ function handlePlayerDamage(amount, reason = 'Вас растерзали зом
     pz.inflictZombieWound(showToast);
     player.bleeding = pz.hasBleedingWound();
     player.infected = pz.hasInfectedWound();
+    if (appState === 'inventory' && activeInvTab === 'health') {
+      renderHealthPanel();
+    }
   }
 
   if (player.hp <= 0) {
@@ -1688,8 +1745,8 @@ function tick(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
-  // Live panoramic camera while on main menu
-  if (appState === 'menu' || appState === 'exit') {
+  // Live panoramic camera while on main menu / char create / exit
+  if (appState === 'menu' || appState === 'charcreate' || appState === 'exit') {
     worldStats.menuAngle += dt * 0.14;
     atmosphere.update(dt, new THREE.Vector3(8.5, 8, 8.5), 1, 0, null);
     camera.position.set(
@@ -1702,17 +1759,40 @@ function tick(now) {
     return;
   }
 
-  if (appState !== 'playing') {
+  if (appState === 'gameover') {
     renderer.render(scene, camera);
     return;
   }
 
+  // Keep world LIVE even when inventory, health panel, pause, or settings menus are open!
+  const inControl = appState === 'playing';
+
   // 1. Update Day/Night & Lights
   const isNight = updateDayNight(dt);
 
+  // 1b. Anti-stuck safety: if player ever overlaps a closed door block, gently slide them clear!
+  const curBx = Math.floor(player.pos.x);
+  const curBy = Math.floor(player.pos.y + 0.2);
+  const curBz = Math.floor(player.pos.z);
+  const footB = world.getBlock(curBx, curBy, curBz);
+  if (footB === BLOCK.DOOR_CLOSED || footB === BLOCK.DOOR_TOP_CLOSED) {
+    const wallAlongX =
+      (world.isSolid(curBx - 1, curBy, curBz) && !BLOCK_INFO[world.getBlock(curBx - 1, curBy, curBz)]?.isDoor) ||
+      (world.isSolid(curBx + 1, curBy, curBz) && !BLOCK_INFO[world.getBlock(curBx + 1, curBy, curBz)]?.isDoor);
+    if (wallAlongX) {
+      player.pos.z += (player.pos.z - (curBz + 0.5) >= 0 ? 1 : -1) * 4.5 * dt;
+    } else {
+      player.pos.x += (player.pos.x - (curBx + 0.5) >= 0 ? 1 : -1) * 4.5 * dt;
+    }
+  }
+
   // 2. Player Movement & Physics
-  const forward = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
-  const strafe = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+  const forward = inControl
+    ? (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)
+    : 0;
+  const strafe = inControl
+    ? (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0)
+    : 0;
   const moving = forward !== 0 || strafe !== 0;
 
   const weather = atmosphere.getWeather();
@@ -1726,20 +1806,27 @@ function tick(now) {
   const overloaded = carryWeight > maxCarry;
   const legBroken = pz.hasLegFracture();
 
+  // Proper stamina exhaustion hysteresis (locks sprint OFF until stamina recovers to >= 22!)
+  if (player.stamina <= 0.5) player.exhausted = true;
+  else if (player.exhausted && player.stamina >= 22) player.exhausted = false;
+
   const wantsSprint =
+    inControl &&
     (keys['ShiftLeft'] || keys['ShiftRight']) &&
     forward > 0 &&
     !player.crouching &&
     !legBroken &&
-    player.stamina > 2 &&
+    !player.exhausted &&
+    player.stamina > 0.5 &&
     player.fatigue > 10;
   const sprinting = wantsSprint && moving;
 
   const staminaDrainMult = weatherExposed && weather.staminaMult ? weather.staminaMult : 1.0;
   if (sprinting) {
     player.stamina = Math.max(0, player.stamina - 22 * staminaDrainMult * dt);
+    if (player.stamina <= 0.5) player.exhausted = true;
   } else {
-    player.stamina = Math.min(100, player.stamina + (moving ? 10 : 17) * dt);
+    player.stamina = Math.min(100, player.stamina + (moving ? 9 : 16) * dt);
   }
 
   let moveSpeed = player.crouching ? 2.6 : sprinting ? 7.6 : 5.0;
@@ -1760,7 +1847,7 @@ function tick(now) {
 
   // Gravity & Jump
   player.vel.y -= 22 * dt;
-  if ((keys['Space']) && player.onGround && player.stamina >= 6) {
+  if (inControl && keys['Space'] && player.onGround && player.stamina >= 6) {
     player.vel.y = 8.3;
     player.onGround = false;
     player.stamina = Math.max(0, player.stamina - 6);
@@ -1926,7 +2013,7 @@ function tick(now) {
   const held = inventory.getSelectedItem();
 
   // Smooth ADS Zoom when holding RMB with a firearm
-  const aiming = Boolean(mouseRightDown && held && held.type === 'gun' && !player.reloading);
+  const aiming = Boolean(inControl && mouseRightDown && held && held.type === 'gun' && !player.reloading);
   player.aimT += ((aiming ? 1 : 0) - player.aimT) * Math.min(1, dt * 12);
   const targetFov = 75 - player.aimT * 23;
   if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -1935,14 +2022,16 @@ function tick(now) {
   }
 
   // Automatic fire for AK-74 rifle while holding LMB
-  if (mouseLeftDown && held && held.type === 'gun' && held.auto) {
+  if (inControl && mouseLeftDown && held && held.type === 'gun' && held.auto) {
     fireGun(held);
   }
 
-  if (mouseLeftDown && (!held || held.type !== 'gun')) {
-    // Check melee zombie first on click/hold, else mine block
-    const zHit = zombieMgr.raycastHit(origin, dir, held?.range || 2.3);
-    if (zHit && (!blockHit || zHit.dist < blockHit.dist)) {
+  if (inControl && mouseLeftDown && (!held || held.type !== 'gun')) {
+    // Check melee zombie first (with 0.25 tie-breaker so enemies on lower blocks are ALWAYS hit before digging the floor under them!)
+    const meleeRange = held?.range || 2.3;
+    const zMaxDist = blockHit ? Math.min(meleeRange, blockHit.dist + 0.25) : meleeRange;
+    const zHit = zombieMgr.raycastHit(origin, dir, zMaxDist);
+    if (zHit) {
       resetMining();
       tryMeleeAttack(held);
     } else if (blockHit) {

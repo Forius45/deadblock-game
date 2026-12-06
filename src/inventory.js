@@ -39,16 +39,15 @@ export class Inventory {
     ensureTool('pickaxe');
     ensureTool('crowbar');
 
-    this.addItem('planks', 12);
+    this.addItem('planks', 8);
     this.addItem('torch', 4);
     this.addItem('canned_food', 2);
     this.addItem('water', 2);
     this.addItem('bandage', 2);
 
-    // Backpack Project Zomboid survival kit
+    // Backpack Project Zomboid survival kit (fits comfortably under 20 kg!)
     if (this.countItem('ammo_pistol') < 24) this.addItem('ammo_pistol', 24 - this.countItem('ammo_pistol'));
     ensureTool('hammer');
-    ensureTool('shovel');
     ensureTool('knife');
     this.addItem('nails', 8);
     this.addItem('antibiotics', 1);

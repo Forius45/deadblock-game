@@ -415,10 +415,11 @@ export class VoxelWorld {
       }
     }
 
-    // 2. Crossroads Spawn Chunk (0, 0): torch, starter crate, barricades
+    // 2. Crossroads Spawn Chunk (0, 0): torch, outdoor campfire, starter crate, barricades
     if (cx === 0 && cz === 0) {
       setLocal(4, roadY + 1, 4, BLOCK.TORCH);
       setLocal(2, roadY + 1, 4, BLOCK.CRATE);
+      setLocal(2, roadY + 1, 2, BLOCK.CAMPFIRE);
       setLocal(11, roadY + 1, 4, BLOCK.BARRICADE);
       setLocal(11, roadY + 1, 3, BLOCK.BARRICADE);
     }
@@ -596,11 +597,10 @@ export class VoxelWorld {
         const [mx, mz] = interiorSpots[crateCount];
         setLocal(mx, baseY + 1, mz, BLOCK.METAL);
       }
-      // Interior warm light
+      // Interior warm torch (campfires cannot be indoors!)
+      setLocal(midX, baseY + 1, midZ, BLOCK.TORCH);
       if (isStarterRefuge) {
-        setLocal(midX, baseY + 1, midZ, BLOCK.CAMPFIRE);
-      } else {
-        setLocal(midX, baseY + 1, midZ, BLOCK.TORCH);
+        setLocal(bx + 1, baseY + 1, midZ, BLOCK.BED);
       }
     } else if (!isHighwayX && !isHighwayZ) {
       // 5. Wasteland Nature: Dead Trees, Boulders, Scrap Metal & Outdoor Crates
@@ -812,15 +812,43 @@ export class VoxelWorld {
             continue;
           }
           if (info.customMesh === 'campfire') {
-            this.pushBox(opaque, x + 0.1, y, z + 0.28, x + 0.9, y + 0.22, z + 0.72, 8, 0.85);
-            this.pushBox(opaque, x + 0.28, y, z + 0.1, x + 0.72, y + 0.22, z + 0.9, 8, 0.85);
-            this.pushBox(opaque, x + 0.28, y + 0.16, z + 0.28, x + 0.72, y + 0.56, z + 0.72, 16, 1.45);
+            // Detailed 3D Minecraft Campfire: ring of 8 cobblestones + 4 crossed logs + glowing ember bed + 3-layer flame!
+            const rocks = [
+              [0.06, 0.36], [0.06, 0.56], [0.80, 0.36], [0.80, 0.56],
+              [0.36, 0.06], [0.56, 0.06], [0.36, 0.80], [0.56, 0.80],
+            ];
+            for (const [rx, rz] of rocks) {
+              this.pushBox(opaque, x + rx, y, z + rz, x + rx + 0.14, y + 0.14, z + rz + 0.14, 5, 0.82);
+            }
+            // Ash & glowing ember core
+            this.pushBox(opaque, x + 0.22, y, z + 0.22, x + 0.78, y + 0.12, z + 0.78, 16, 1.15);
+            // 4 stacked crossed oak logs
+            this.pushBox(opaque, x + 0.14, y + 0.04, z + 0.24, x + 0.86, y + 0.22, z + 0.42, 8, 0.86);
+            this.pushBox(opaque, x + 0.14, y + 0.04, z + 0.58, x + 0.86, y + 0.22, z + 0.76, 8, 0.86);
+            this.pushBox(opaque, x + 0.24, y + 0.16, z + 0.14, x + 0.42, y + 0.34, z + 0.86, 8, 0.90);
+            this.pushBox(opaque, x + 0.58, y + 0.16, z + 0.14, x + 0.76, y + 0.34, z + 0.86, 8, 0.90);
+            // Multi-layered glowing 3D pixel flames
+            this.pushBox(opaque, x + 0.26, y + 0.24, z + 0.26, x + 0.74, y + 0.56, z + 0.74, 16, 1.40);
+            this.pushBox(opaque, x + 0.34, y + 0.46, z + 0.34, x + 0.66, y + 0.76, z + 0.66, 16, 1.55);
+            this.pushBox(opaque, x + 0.42, y + 0.68, z + 0.42, x + 0.58, y + 0.90, z + 0.58, 15, 1.65);
             continue;
           }
           if (info.customMesh === 'bed') {
-            // Classic Minecraft low-profile bed with oak legs + red mattress & white pillow!
-            this.pushBox(opaque, x + 0.04, y, z + 0.04, x + 0.96, y + 0.20, z + 0.96, 11, 0.88);
-            this.pushBox(opaque, x + 0.02, y + 0.20, z + 0.02, x + 0.98, y + 0.52, z + 0.98, 22, 1.0);
+            // Detailed 3D Minecraft Bed: 4 carved oak legs + oak headboard/footboard + quilted mattress + raised 3D white pillow!
+            // 4 legs
+            this.pushBox(opaque, x + 0.04, y, z + 0.04, x + 0.18, y + 0.20, z + 0.18, 8, 0.82);
+            this.pushBox(opaque, x + 0.82, y, z + 0.04, x + 0.96, y + 0.20, z + 0.18, 8, 0.82);
+            this.pushBox(opaque, x + 0.04, y, z + 0.82, x + 0.18, y + 0.20, z + 0.96, 8, 0.82);
+            this.pushBox(opaque, x + 0.82, y, z + 0.82, x + 0.96, y + 0.20, z + 0.96, 8, 0.82);
+            // Wooden frame base
+            this.pushBox(opaque, x + 0.04, y + 0.18, z + 0.04, x + 0.96, y + 0.30, z + 0.96, 11, 0.90);
+            // Raised oak headboard & low footboard
+            this.pushBox(opaque, x + 0.04, y + 0.20, z + 0.02, x + 0.96, y + 0.78, z + 0.12, 8, 0.92);
+            this.pushBox(opaque, x + 0.04, y + 0.20, z + 0.88, x + 0.96, y + 0.48, z + 0.98, 8, 0.88);
+            // Plush red quilted blanket mattress
+            this.pushBox(opaque, x + 0.08, y + 0.30, z + 0.12, x + 0.92, y + 0.50, z + 0.88, 22, 1.02);
+            // Fluffy raised 3D white linen pillow at head end
+            this.pushBox(opaque, x + 0.14, y + 0.48, z + 0.14, x + 0.86, y + 0.63, z + 0.40, 23, 1.05);
             continue;
           }
           if (info.isDoor) {

@@ -635,6 +635,16 @@ export function createBlockAtlas() {
     c.fillRect(S - 4, 0, 4, S);
   });
 
+  // 23: Fluffy White Quilted Pillow Linen (for 3D Bed!)
+  drawTile(ctx, 23, (c, r, S) => {
+    fillGrainTile(c, r, 0xeaeef2, 6, 5, 2);
+    c.strokeStyle = '#c2cad4';
+    c.lineWidth = 3;
+    c.strokeRect(2, 2, S - 4, S - 4);
+    c.fillStyle = '#ffffff';
+    c.fillRect(8, 8, S - 16, 10);
+  });
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.NearestFilter;

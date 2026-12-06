@@ -278,41 +278,60 @@ export class ZombieManager {
     return pushed;
   }
 
-  // Raycast bullets / melee against zombies (checks headshot too!)
+  // True 3D Ray-vs-AABB (Slab) intersection — hits zombies accurately from ANY angle (including straight down from above or knocked down!)
   raycastHit(origin, dir, maxDist) {
     let best = null;
     let bestT = maxDist;
 
+    const invX = Math.abs(dir.x) > 1e-6 ? 1 / dir.x : Infinity;
+    const invY = Math.abs(dir.y) > 1e-6 ? 1 / dir.y : Infinity;
+    const invZ = Math.abs(dir.z) > 1e-6 ? 1 / dir.z : Infinity;
+
     for (const z of this.zombies) {
       const p = z.group.position;
-      // Bounding cylinder/box approx: center (p.x, p.y + 0.92, p.z), radius 0.48, height 1.85
-      const ox = origin.x - p.x;
-      const oz = origin.z - p.z;
-      const a = dir.x * dir.x + dir.z * dir.z;
-      if (a < 1e-6) continue;
-      const b = 2 * (ox * dir.x + oz * dir.z);
-      const r = z.isBrute ? 0.60 : 0.48;
-      const c = ox * ox + oz * oz - r * r;
-      const disc = b * b - 4 * a * c;
-      if (disc < 0) continue;
-      const t = (-b - Math.sqrt(disc)) / (2 * a);
-      if (t < 0.05 || t > bestT) continue;
+      const knocked = z.knockdownTimer > 0;
+      const r = knocked ? 0.85 : z.isBrute ? 0.62 : 0.54;
+      const topH = knocked ? 0.72 : z.isBrute ? 2.32 : 1.96;
+      const headH = z.isBrute ? 1.58 : 1.32;
+
+      const minX = p.x - r;
+      const maxX = p.x + r;
+      const minY = p.y - 0.05;
+      const maxY = p.y + topH;
+      const minZ = p.z - r;
+      const maxZ = p.z + r;
+
+      const tx1 = (minX - origin.x) * invX;
+      const tx2 = (maxX - origin.x) * invX;
+      let tmin = Math.min(tx1, tx2);
+      let tmax = Math.max(tx1, tx2);
+
+      const ty1 = (minY - origin.y) * invY;
+      const ty2 = (maxY - origin.y) * invY;
+      tmin = Math.max(tmin, Math.min(ty1, ty2));
+      tmax = Math.min(tmax, Math.max(ty1, ty2));
+
+      const tz1 = (minZ - origin.z) * invZ;
+      const tz2 = (maxZ - origin.z) * invZ;
+      tmin = Math.max(tmin, Math.min(tz1, tz2));
+      tmax = Math.min(tmax, Math.max(tz1, tz2));
+
+      if (tmax < 0.02 || tmin > tmax) continue;
+      const t = tmin >= 0.02 ? tmin : tmax;
+      if (t < 0.02 || t > bestT) continue;
+
       const hitY = origin.y + dir.y * t;
-      const topH = z.isBrute ? 2.30 : 1.92;
-      const headH = z.isBrute ? 1.60 : 1.32;
-      if (hitY >= p.y && hitY <= p.y + topH) {
-        bestT = t;
-        best = {
-          zombie: z,
-          dist: t,
-          headshot: hitY >= p.y + headH,
-          point: new THREE.Vector3(
-            origin.x + dir.x * t,
-            hitY,
-            origin.z + dir.z * t
-          ),
-        };
-      }
+      bestT = t;
+      best = {
+        zombie: z,
+        dist: t,
+        headshot: knocked || hitY >= p.y + headH,
+        point: new THREE.Vector3(
+          origin.x + dir.x * t,
+          hitY,
+          origin.z + dir.z * t
+        ),
+      };
     }
     return best;
   }
@@ -499,8 +518,30 @@ export class ZombieManager {
       z.vel.z *= Math.max(0, 1 - dt * 6);
       z.vel.y -= 22 * dt;
 
-      const totalVX = moveX + z.vel.x;
-      const totalVZ = moveZ + z.vel.z;
+      // Solid Zombie-to-Zombie separation so zombies NEVER merge inside each other!
+      let sepX = 0;
+      let sepZ = 0;
+      for (let j = 0; j < this.zombies.length; j++) {
+        if (j === i) continue;
+        const other = this.zombies[j];
+        const op = other.group.position;
+        if (Math.abs(op.y - pos.y) > 1.5) continue;
+        const sdx = pos.x - op.x;
+        const sdz = pos.z - op.z;
+        const minDist = (z.isBrute || other.isBrute) ? 1.02 : 0.84;
+        const d2 = sdx * sdx + sdz * sdz;
+        if (d2 < minDist * minDist) {
+          const d = Math.sqrt(d2);
+          const nx = d > 0.001 ? sdx / d : Math.cos(i * 1.7 + j);
+          const nz = d > 0.001 ? sdz / d : Math.sin(i * 1.7 + j);
+          const push = (minDist - d) * 6.5;
+          sepX += nx * push;
+          sepZ += nz * push;
+        }
+      }
+
+      const totalVX = moveX + z.vel.x + sepX;
+      const totalVZ = moveZ + z.vel.z + sepZ;
 
       // Move X with 1-block auto step-up or barricade bashing
       const nextX = pos.x + totalVX * dt;

@@ -105,7 +105,7 @@ export const ITEMS = {
     cooldown: 0.48,
     woodSpeed: 3.0,
     mineSpeed: 1.4,
-    weight: 2.4,
+    weight: 1.6,
     stack: 1,
     desc: 'Мощный топор: рубит дерево и ящики в 3 раза быстрее, высокий урон зомби.',
   },
@@ -118,7 +118,7 @@ export const ITEMS = {
     cooldown: 0.46,
     stoneSpeed: 3.4,
     mineSpeed: 1.4,
-    weight: 2.2,
+    weight: 1.5,
     stack: 1,
     desc: 'Инструмент шахтёра: добывает камень, кирпич, бетон, металл и машины в 3.4 раза быстрее.',
   },
@@ -132,7 +132,7 @@ export const ITEMS = {
     knockback: 1.65,
     dirtSpeed: 3.8,
     mineSpeed: 1.2,
-    weight: 1.8,
+    weight: 1.2,
     stack: 1,
     desc: 'Копает землю и траву в 3.8 раза быстрее и сильно отталкивает зомби.',
   },
@@ -148,7 +148,7 @@ export const ITEMS = {
     stoneSpeed: 2.2,
     woodSpeed: 2.0,
     mineSpeed: 1.6,
-    weight: 2.0,
+    weight: 1.4,
     stack: 1,
     desc: 'Легенда Project Zomboid! Мгновенно вскрывает ящики и двери, надёжна в бою.',
   },
@@ -162,7 +162,7 @@ export const ITEMS = {
     woodSpeed: 2.2,
     mineSpeed: 1.3,
     canRepair: true,
-    weight: 1.2,
+    weight: 0.9,
     stack: 1,
     desc: 'Инструмент плотника: ПКМ по баррикаде или двери ЧИНИТ её после атак зомби!',
   },
@@ -475,7 +475,7 @@ export const ITEMS = {
   },
 };
 
-export const MAX_CARRY_WEIGHT = 28;
+export const MAX_CARRY_WEIGHT = 20;
 
 // Crafting recipes (Survival + PZ Meds + Campfire Cooking + All Tools!)
 export const RECIPES = [

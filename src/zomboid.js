@@ -95,7 +95,7 @@ export const PROFESSIONS = {
 };
 
 export const TRAITS = [
-  { id: 'strong', name: 'Крепкий', points: -4, positive: true, desc: '+8 кг лимит веса, +15% урон в ближнем бою.' },
+  { id: 'strong', name: 'Крепкий', points: -4, positive: true, desc: '+5 кг лимит веса, +15% урон в ближнем бою.' },
   { id: 'brave', name: 'Храбрый', points: -3, positive: true, desc: '-55% накопления паники рядом с зомби.' },
   { id: 'fast_learner', name: 'Способный', points: -3, positive: true, desc: '+50% к получаемому опыту всех навыков.' },
   { id: 'keen_hearing', name: 'Острый слух', points: -2, positive: true, desc: 'Дальше видимость зомби на радаре.' },
@@ -180,7 +180,7 @@ export class ZomboidState {
   }
 
   getMaxCarryWeight() {
-    return 28 + (this.hasTrait('strong') ? 8 : 0);
+    return 20 + (this.hasTrait('strong') ? 5 : 0);
   }
 
   getSkillLevel(skillId) {
