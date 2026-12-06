@@ -17,7 +17,7 @@ if (!fs.existsSync(htmlPath) || !cssFile || !jsFile) {
   process.exit(1);
 }
 
-let html = fs.readFileSync(htmlPath, 'utf8');
+let html = fs.readFileSync(htmlPath, 'utf8').replace(/\r*\n/g, '\n');
 const css = fs.readFileSync(path.join(assetsDir, cssFile), 'utf8');
 const js = fs.readFileSync(path.join(assetsDir, jsFile), 'utf8');
 

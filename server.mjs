@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'dist');
+const SERVE_DIR = fs.existsSync(path.join(DIST_DIR, 'index.html')) ? DIST_DIR : path.join(__dirname, 'docs');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -19,13 +20,22 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
-  let filePath = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath);
-  if (!filePath.startsWith(DIST_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(DIST_DIR, 'index.html');
+  let filePath = path.resolve(SERVE_DIR, `.${urlPath}`);
+  const relative = path.relative(SERVE_DIR, filePath);
+  const outside = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  if (outside || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
+    filePath = path.join(SERVE_DIR, 'index.html');
   }
   const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-  fs.createReadStream(filePath).pipe(res);
+  const file = fs.createReadStream(filePath);
+  file.on('open', () => {
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    file.pipe(res);
+  });
+  file.on('error', () => {
+    if (res.headersSent) res.destroy();
+    else res.writeHead(404).end('File not found');
+  });
 });
 
 const PORT = 4173;

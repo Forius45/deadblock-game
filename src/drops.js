@@ -5,6 +5,8 @@ import { sound } from './audio.js';
 
 const MAX_DROPS = 90;
 const DROP_LIFETIME = 180; // seconds
+const PICKUP_DELAY = 0.28;
+const PICKUP_RADIUS = 2.6;
 
 export class DropManager {
   constructor(scene, world, atlasCanvas, itemIcons) {
@@ -80,26 +82,34 @@ export class DropManager {
     return mat;
   }
 
-  spawn(itemId, count, x, y, z, showPickupToast = false) {
+  spawn(itemId, count, x, y, z, { notify = false, throwDirection = null, ammo = 0 } = {}) {
     if (!ITEMS[itemId] || count <= 0) return;
 
     // Merge into an existing nearby drop of the same item (just like Minecraft!)
     const maxStack = ITEMS[itemId].stack || 64;
-    if (maxStack > 1) {
+    if (maxStack > 1 && !throwDirection) {
       for (const d of this.drops) {
-        if (d.itemId === itemId && d.count + count <= maxStack) {
+        if (d.itemId === itemId && !d.waitForDistance && d.count + count <= maxStack) {
           const distSq = (d.pos.x - x) ** 2 + (d.pos.y - y) ** 2 + (d.pos.z - z) ** 2;
           if (distSq < 1.6 * 1.6) {
             d.count += count;
             d.life = DROP_LIFETIME;
-            d.showPickupToast = d.showPickupToast || showPickupToast;
+            d.notify = d.notify || notify;
             return;
           }
         }
       }
     }
 
-    // Enforce cap so infinite exploration never hurts FPS
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1.1 + Math.random() * 1.3;
+    const vel = throwDirection
+      ? new THREE.Vector3(throwDirection.x * 5.8, Math.max(1.8, throwDirection.y * 4.2 + 2.2), throwDirection.z * 5.8)
+      : new THREE.Vector3(Math.cos(angle) * speed, 3.4 + Math.random() * 1.4, Math.sin(angle) * speed);
+    this.addDrop({ itemId, count, pos: new THREE.Vector3(x, y, z), vel, notify, ammo, waitForDistance: Boolean(throwDirection) });
+  }
+
+  addDrop({ itemId, count, pos, vel, age = 0, life = DROP_LIFETIME, notify = false, ammo = 0, waitForDistance = false }) {
     if (this.drops.length >= MAX_DROPS) {
       const oldest = this.drops.shift();
       this.scene.remove(oldest.mesh);
@@ -110,28 +120,22 @@ export class DropManager {
     const mat = this.getMaterialForItem(itemId);
     const mesh = new THREE.Mesh(isBlock ? this.blockGeo : this.itemGeo, mat);
 
-    const pos = new THREE.Vector3(x, y, z);
     mesh.position.copy(pos);
     this.scene.add(mesh);
-
-    const angle = Math.random() * Math.PI * 2;
-    const speed = 1.1 + Math.random() * 1.3;
 
     this.drops.push({
       itemId,
       count,
       mesh,
       pos,
-      vel: new THREE.Vector3(
-        Math.cos(angle) * speed,
-        3.4 + Math.random() * 1.4,
-        Math.sin(angle) * speed
-      ),
-      age: 0,
-      life: DROP_LIFETIME,
+      vel,
+      age,
+      life,
+      ammo,
+      waitForDistance,
       bobSeed: Math.random() * Math.PI * 2,
       onGround: false,
-      showPickupToast,
+      notify,
     });
   }
 
@@ -157,23 +161,28 @@ export class DropManager {
         continue;
       }
 
-      // Magnetic pull toward player after brief pop delay (0.28s)
-      if (d.age > 0.28 && distSqP < 2.6 * 2.6) {
-        const dist = Math.max(0.01, Math.sqrt(distSqP));
+      const dist = Math.sqrt(distSqP);
+      let pullDirection = null;
+      if (d.waitForDistance && dist >= PICKUP_RADIUS) d.waitForDistance = false;
+      if (!d.waitForDistance && d.age > PICKUP_DELAY && dist < PICKUP_RADIUS && inventory.hasRoomFor(d.itemId)) {
+        const direction = new THREE.Vector3(dxP, dyP, dzP).normalize();
+        if (dist === 0 || !this.world.raycast(d.pos, direction, dist, true)) pullDirection = direction;
+      }
+      if (pullDirection) {
         if (dist < 0.72) {
-          if (inventory.addItem(d.itemId, d.count)) {
+          const picked = inventory.addItem(d.itemId, d.count, d.ammo);
+          if (picked > 0) {
+            d.count -= picked;
             sound.pickup();
+            onPickedUp?.(d.itemId, picked, d.notify);
+          }
+          if (d.count === 0) {
             this.scene.remove(d.mesh);
             this.drops.splice(i, 1);
-            if (onPickedUp) onPickedUp(d.itemId, d.count, d.showPickupToast);
             continue;
           }
         } else {
-          // Smoothly fly into player like Minecraft!
-          const pull = 10.5 * dt;
-          d.pos.x += (dxP / dist) * pull;
-          d.pos.y += (dyP / dist) * pull;
-          d.pos.z += (dzP / dist) * pull;
+          d.pos.addScaledVector(pullDirection, Math.min(dist, 10.5 * dt));
           d.onGround = false;
         }
       } else {
@@ -212,6 +221,40 @@ export class DropManager {
       const bob = d.onGround ? Math.sin(d.age * 3.4 + d.bobSeed) * 0.08 + 0.08 : 0;
       d.mesh.position.set(d.pos.x, d.pos.y + bob, d.pos.z);
       d.mesh.rotation.y = d.age * 2.1 + d.bobSeed;
+    }
+  }
+
+  serialize() {
+    return this.drops.map((d) => ({
+      id: d.itemId,
+      count: d.count,
+      pos: d.pos.toArray(),
+      vel: d.vel.toArray(),
+      age: d.age,
+      life: d.life,
+      ammo: d.ammo,
+      notify: d.notify,
+      waitForDistance: d.waitForDistance,
+    }));
+  }
+
+  restore(data) {
+    if (!Array.isArray(data)) return;
+    const isVector = (values) => Array.isArray(values) && values.length === 3 && values.every(Number.isFinite);
+    for (const drop of data.slice(-MAX_DROPS)) {
+      if (!drop || !Object.hasOwn(ITEMS, drop.id) || !Number.isInteger(drop.count) || drop.count <= 0 ||
+          !isVector(drop.pos) || !isVector(drop.vel) || !Number.isFinite(drop.life) || drop.life <= 0) continue;
+      this.addDrop({
+        itemId: drop.id,
+        count: Math.min(drop.count, ITEMS[drop.id].stack),
+        pos: new THREE.Vector3().fromArray(drop.pos),
+        vel: new THREE.Vector3().fromArray(drop.vel),
+        age: Number.isFinite(drop.age) ? drop.age : 0,
+        life: Math.min(DROP_LIFETIME, drop.life),
+        notify: Boolean(drop.notify),
+        ammo: drop.ammo,
+        waitForDistance: Boolean(drop.waitForDistance),
+      });
     }
   }
 

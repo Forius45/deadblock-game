@@ -430,13 +430,16 @@ export class ZomboidState {
       sickness: this.sickness,
       wetness: this.wetness,
       helicopterTriggered: this.helicopterTriggered,
+      helicopterActiveTimer: this.helicopterActiveTimer,
       powerOutageTriggered: this.powerOutageTriggered,
     };
   }
 
   deserialize(data) {
     if (!data) return;
-    this.reset(data.professionId || 'firefighter', data.traits || []);
+    const profession = Object.hasOwn(PROFESSIONS, data.professionId) ? data.professionId : 'firefighter';
+    const traits = Array.isArray(data.traits) ? data.traits : [];
+    this.reset(profession, traits.filter((id) => TRAITS.some((trait) => trait.id === id)));
     if (data.skills) {
       for (const s of SKILL_DEFS) {
         if (data.skills[s.id]) {
@@ -459,6 +462,9 @@ export class ZomboidState {
     this.sickness = data.sickness || 0;
     this.wetness = data.wetness || 0;
     this.helicopterTriggered = Boolean(data.helicopterTriggered);
+    this.helicopterActiveTimer = Number.isFinite(data.helicopterActiveTimer)
+      ? Math.max(0, data.helicopterActiveTimer)
+      : 0;
     this.powerOutageTriggered = Boolean(data.powerOutageTriggered);
   }
 }

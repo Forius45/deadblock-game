@@ -179,23 +179,32 @@
     <div class="panel inv-panel">
       <div class="inv-header">
         <div class="inv-tabs">
-          <button id="tab-inv" class="btn small primary">🎒 Инвентарь и Крафт</button>
-          <button id="tab-health" class="btn small">🩺 Здоровье тела [T]</button>
-          <button id="tab-skills" class="btn small">⭐ Навыки</button>
+          <button id="tab-inv" class="btn small primary">Инвентарь [E]</button>
+          <button id="tab-health" class="btn small">Здоровье [T]</button>
+          <button id="tab-skills" class="btn small">Навыки</button>
         </div>
         <button id="btn-close-inv" class="btn small">Закрыть [E]</button>
       </div>
 
       <div id="pane-inv" class="inv-body">
         <div class="inv-left">
-          <div class="section-title">Рюкзак и быстрая панель (кликните по 2 слотам, чтобы поменять)</div>
+          <div class="inventory-heading">
+            <div class="section-title">Рюкзак</div>
+            <div id="inv-capacity"></div>
+          </div>
           <div id="inv-grid-backpack" class="inv-grid"></div>
           <div class="section-title" style="margin-top: 10px;">Быстрая панель [1–9]</div>
           <div id="inv-grid-hotbar" class="inv-grid"></div>
-          <div id="inv-item-desc" class="item-desc">Наведите или выберите предмет для подробностей.</div>
+          <div class="item-desc">
+            <div id="inv-item-desc" aria-live="polite"></div>
+            <div class="item-actions">
+              <button id="btn-use-item" class="btn small primary hidden" type="button">Использовать</button>
+              <button id="btn-drop-item" class="btn small hidden" type="button">Выбросить 1</button>
+            </div>
+          </div>
         </div>
         <div class="inv-right">
-          <div class="section-title" id="craft-title">Рецепты крафта</div>
+          <div class="section-title" id="craft-title">Крафт</div>
           <div id="craft-list" class="craft-list"></div>
         </div>
       </div>

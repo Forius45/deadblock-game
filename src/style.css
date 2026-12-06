@@ -583,6 +583,8 @@ html, body {
   margin-bottom: 14px;
   border-bottom: 2px solid #403a32;
   padding-bottom: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .inv-header h2 {
@@ -592,9 +594,9 @@ html, body {
 
 .inv-body {
   display: grid;
-  grid-template-columns: 1.05fr 1fr;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   gap: 18px;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 .section-title {
@@ -606,18 +608,50 @@ html, body {
 
 .inv-grid {
   display: grid;
-  grid-template-columns: repeat(9, 44px);
+  grid-template-columns: repeat(9, minmax(0, 44px));
   gap: 4px;
 }
 
 .inv-grid .slot {
-  width: 44px;
-  height: 44px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.inv-grid .slot:focus-visible {
+  outline: 2px solid #f2be42;
+  outline-offset: -3px;
 }
 
 .inv-grid .slot img {
-  width: 30px;
-  height: 30px;
+  width: min(30px, 78%);
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.inventory-heading,
+.item-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.inventory-heading {
+  justify-content: space-between;
+}
+
+#inv-capacity {
+  color: #c4b8a5;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+#inv-capacity.overloaded {
+  color: #f6a373;
 }
 
 .item-desc {
@@ -625,10 +659,15 @@ html, body {
   padding: 10px;
   background: #141210;
   border: 1px solid #423c34;
+  border-left: 2px solid #b67c4c;
   font-size: 13px;
   color: #ded6c8;
   min-height: 54px;
   line-height: 1.4;
+}
+
+.item-actions:has(:not(.hidden)) {
+  margin-top: 8px;
 }
 
 .craft-list {

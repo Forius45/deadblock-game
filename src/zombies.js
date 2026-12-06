@@ -102,7 +102,7 @@ export class ZombieManager {
     const isBrute = variant === 'brute';
 
     const y = this.world.getSurfaceY(x, z);
-    if (y >= 24) return null;
+    if (y >= 24 || this.collidesAt(x, y, z)) return null;
 
     const group = new THREE.Group();
     const mats = this.makeMaterials(variant);
@@ -281,11 +281,10 @@ export class ZombieManager {
   // True 3D Ray-vs-AABB (Slab) intersection — hits zombies accurately from ANY angle (including straight down from above or knocked down!)
   raycastHit(origin, dir, maxDist) {
     let best = null;
-    let bestT = maxDist;
-
-    const invX = Math.abs(dir.x) > 1e-6 ? 1 / dir.x : Infinity;
-    const invY = Math.abs(dir.y) > 1e-6 ? 1 / dir.y : Infinity;
-    const invZ = Math.abs(dir.z) > 1e-6 ? 1 / dir.z : Infinity;
+    let bestDistanceSquared = maxDist * maxDist;
+    const ray = new THREE.Ray(origin, dir);
+    const bounds = new THREE.Box3();
+    const point = new THREE.Vector3();
 
     for (const z of this.zombies) {
       const p = z.group.position;
@@ -294,43 +293,18 @@ export class ZombieManager {
       const topH = knocked ? 0.72 : z.isBrute ? 2.32 : 1.96;
       const headH = z.isBrute ? 1.58 : 1.32;
 
-      const minX = p.x - r;
-      const maxX = p.x + r;
-      const minY = p.y - 0.05;
-      const maxY = p.y + topH;
-      const minZ = p.z - r;
-      const maxZ = p.z + r;
+      bounds.min.set(p.x - r, p.y - 0.05, p.z - r);
+      bounds.max.set(p.x + r, p.y + topH, p.z + r);
+      if (!ray.intersectBox(bounds, point)) continue;
+      const distanceSquared = origin.distanceToSquared(point);
+      if (distanceSquared < 0.02 ** 2 || distanceSquared > bestDistanceSquared) continue;
 
-      const tx1 = (minX - origin.x) * invX;
-      const tx2 = (maxX - origin.x) * invX;
-      let tmin = Math.min(tx1, tx2);
-      let tmax = Math.max(tx1, tx2);
-
-      const ty1 = (minY - origin.y) * invY;
-      const ty2 = (maxY - origin.y) * invY;
-      tmin = Math.max(tmin, Math.min(ty1, ty2));
-      tmax = Math.min(tmax, Math.max(ty1, ty2));
-
-      const tz1 = (minZ - origin.z) * invZ;
-      const tz2 = (maxZ - origin.z) * invZ;
-      tmin = Math.max(tmin, Math.min(tz1, tz2));
-      tmax = Math.min(tmax, Math.max(tz1, tz2));
-
-      if (tmax < 0.02 || tmin > tmax) continue;
-      const t = tmin >= 0.02 ? tmin : tmax;
-      if (t < 0.02 || t > bestT) continue;
-
-      const hitY = origin.y + dir.y * t;
-      bestT = t;
+      bestDistanceSquared = distanceSquared;
       best = {
         zombie: z,
-        dist: t,
-        headshot: knocked || hitY >= p.y + headH,
-        point: new THREE.Vector3(
-          origin.x + dir.x * t,
-          hitY,
-          origin.z + dir.z * t
-        ),
+        dist: Math.sqrt(distanceSquared),
+        headshot: knocked || point.y >= p.y + headH,
+        point: point.clone(),
       };
     }
     return best;
@@ -399,6 +373,7 @@ export class ZombieManager {
     for (const z of [...this.zombies]) {
       this.removeZombie(z);
     }
+    this.spawnTimer = 2;
   }
 
   collidesAt(x, y, z) {
@@ -434,8 +409,7 @@ export class ZombieManager {
         const bruteChance = isNight ? 0.16 : 0.08;
         const runnerChance = isNight ? 0.36 : 0.15;
         const variant = roll < bruteChance ? 'brute' : roll < bruteChance + runnerChance ? 'runner' : 'walker';
-        this.spawnZombie(sx, sz, variant);
-        break;
+        if (this.spawnZombie(sx, sz, variant)) break;
       }
     }
 
@@ -599,8 +573,13 @@ export class ZombieManager {
 
       // Melee attack on player
       if (dist < (z.isBrute ? 1.75 : 1.55) && Math.abs(dy) < 1.9 && z.attackCooldown <= 0) {
-        z.attackCooldown = z.isBrute ? 1.35 : z.isRunner ? 0.85 : 1.15;
-        if (onPlayerHit) onPlayerHit(z.damage, z);
+        const origin = new THREE.Vector3(pos.x, pos.y + 1.15, pos.z);
+        const direction = new THREE.Vector3(playerPos.x, playerPos.y + 1.05, playerPos.z).sub(origin);
+        const reach = direction.length();
+        if (!this.world.raycast(origin, direction.normalize(), reach, true)) {
+          z.attackCooldown = z.isBrute ? 1.35 : z.isRunner ? 0.85 : 1.15;
+          onPlayerHit?.(z.damage, z);
+        }
       }
     }
     return nearbyThreatCount;
@@ -618,7 +597,7 @@ export class ZombieManager {
       b === BLOCK.GLASS
     ) {
       zombie.bashCooldown = 1.25;
-      const key = `${bx},${by},${bz}`;
+      const key = this.world.damageKey(bx, by, bz);
       const hits = (this.world.blockDamage.get(key) || 0) + 1;
       const maxHits = info?.zombieHits || (b === BLOCK.GLASS ? 1 : 4);
       sound.mineHit();

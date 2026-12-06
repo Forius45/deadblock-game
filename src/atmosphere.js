@@ -87,10 +87,10 @@ export class AtmosphereSystem {
     return WEATHER[this.weatherId] || WEATHER.clear;
   }
 
-  setWeather(id) {
-    if (WEATHER[id]) {
-      this.weatherId = id;
-    }
+  setWeather(id, remaining) {
+    this.weatherId = Object.hasOwn(WEATHER, id) ? id : 'clear';
+    const baseDuration = this.weatherId === 'clear' ? 65 : 50;
+    this.weatherTimer = Number.isFinite(remaining) ? Math.max(0, remaining) : baseDuration + Math.random() * 45;
   }
 
   spawnTracer(startPos, endPos) {
@@ -105,7 +105,7 @@ export class AtmosphereSystem {
     this.tracers.push({ line, mat, life: 0.075 });
   }
 
-  update(dt, playerPos, dayFactor, sunsetFactor, onWeatherChange) {
+  advanceWeather(dt, onWeatherChange) {
     // Dynamic weather cycling (clear <-> acid_rain / rad_storm / blizzard!)
     this.weatherTimer -= dt;
     if (this.weatherTimer <= 0) {
@@ -117,9 +117,11 @@ export class AtmosphereSystem {
         this.weatherId = 'clear';
         this.weatherTimer = 85 + Math.random() * 75;
       }
-      if (onWeatherChange) onWeatherChange(this.getWeather());
+      onWeatherChange(this.getWeather());
     }
+  }
 
+  update(dt, playerPos, dayFactor, sunsetFactor) {
     const wId = this.weatherId;
     const isHazardous = wId !== 'clear';
 

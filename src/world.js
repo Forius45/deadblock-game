@@ -237,6 +237,11 @@ export class VoxelWorld {
     if (lz === CHUNK_SIZE - 1) this.buildChunkMesh(cx, cz + 1);
   }
 
+  damageKey(x, y, z) {
+    const isDoorTop = BLOCK_INFO[this.getBlock(x, y, z)]?.doorHalf === 'top';
+    return `${x},${isDoorTop ? y - 1 : y},${z}`;
+  }
+
   // True 2-block-tall Minecraft Door helpers
   placeDoor(x, y, z) {
     if (y <= 0 || y + 1 >= this.sizeY) return false;
@@ -256,6 +261,8 @@ export class VoxelWorld {
     const bot = this.getBlock(x, baseY, z);
     const top = this.getBlock(x, baseY + 1, z);
     const opening = bot === BLOCK.DOOR_CLOSED || top === BLOCK.DOOR_TOP_CLOSED;
+    const key = this.damageKey(x, y, z);
+    const damage = this.blockDamage.get(key);
 
     if (bot === BLOCK.DOOR_CLOSED || bot === BLOCK.DOOR_OPEN) {
       this.setBlock(x, baseY, z, opening ? BLOCK.DOOR_OPEN : BLOCK.DOOR_CLOSED);
@@ -263,6 +270,7 @@ export class VoxelWorld {
     if (top === BLOCK.DOOR_TOP_CLOSED || top === BLOCK.DOOR_TOP_OPEN) {
       this.setBlock(x, baseY + 1, z, opening ? BLOCK.DOOR_TOP_OPEN : BLOCK.DOOR_TOP_CLOSED);
     }
+    if (damage) this.blockDamage.set(key, damage);
     return true;
   }
 
@@ -313,7 +321,8 @@ export class VoxelWorld {
     if (savedDiffs && typeof savedDiffs === 'object') {
       for (const [key, blockId] of Object.entries(savedDiffs)) {
         const [x, y, z] = key.split(',').map(Number);
-        if (y > 0 && y < this.sizeY) {
+        if (Number.isSafeInteger(x) && Number.isSafeInteger(y) && Number.isSafeInteger(z) &&
+            y > 0 && y < this.sizeY && Number.isInteger(blockId) && Object.hasOwn(BLOCK_INFO, blockId)) {
           this.modifiedBlocks.set(key, blockId);
           const cKey = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
           let cMap = this.modifiedByChunk.get(cKey);
@@ -967,7 +976,7 @@ export class VoxelWorld {
   }
 
   // Exact Voxel DDA Raycast (works at any infinite coordinate!)
-  raycast(origin, direction, maxDist = 5.2) {
+  raycast(origin, direction, maxDist = 5.2, solidOnly = false) {
     let x = Math.floor(origin.x);
     let y = Math.floor(origin.y);
     let z = Math.floor(origin.z);
@@ -993,10 +1002,9 @@ export class VoxelWorld {
     let nz = 0;
     let dist = 0;
 
-    for (let i = 0; i < 64; i++) {
-      if (dist > maxDist) break;
+    while (dist <= maxDist) {
       const b = this.getBlock(x, y, z);
-      if (b !== BLOCK.AIR) {
+      if (b !== BLOCK.AIR && (!solidOnly || BLOCK_INFO[b]?.solid)) {
         return { x, y, z, nx, ny, nz, blockId: b, dist };
       }
 

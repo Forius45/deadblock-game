@@ -3,25 +3,19 @@ import { ITEMS, RECIPES } from './constants.js';
 export const HOTBAR_SIZE = 9;
 export const INVENTORY_SIZE = 27; // 0..8 hotbar, 9..26 backpack
 
+function clampMagazine(rounds, item) {
+  return Number.isInteger(rounds) ? Math.max(0, Math.min(rounds, item.magSize)) : 0;
+}
+
 export class Inventory {
   constructor() {
     this.slots = new Array(INVENTORY_SIZE).fill(null);
     this.selected = 0; // 0..8
-    this.gunMag = {
-      pistol: ITEMS.pistol.magSize,
-      shotgun: ITEMS.shotgun.magSize,
-      rifle: ITEMS.rifle.magSize,
-    };
   }
 
   giveStarterKit(profession = null, isSmoker = false) {
     this.slots.fill(null);
     this.selected = 0;
-    this.gunMag = {
-      pistol: ITEMS.pistol.magSize,
-      shotgun: ITEMS.shotgun.magSize,
-      rifle: ITEMS.rifle.magSize,
-    };
 
     // Profession items first into hotbar
     if (profession && Array.isArray(profession.starterItems)) {
@@ -56,6 +50,7 @@ export class Inventory {
     this.addItem('bed', 1);
     if (isSmoker) this.addItem('cigarettes', 8);
     else this.addItem('cigarettes', 3);
+    this.slots.find((slot) => slot?.id === 'pistol').ammo = ITEMS.pistol.magSize;
   }
 
   getTotalWeight() {
@@ -85,9 +80,13 @@ export class Inventory {
     return total;
   }
 
-  addItem(itemId, count = 1) {
+  hasRoomFor(itemId) {
+    return this.slots.some((slot) => !slot || (slot.id === itemId && slot.count < ITEMS[itemId].stack));
+  }
+
+  addItem(itemId, count = 1, magazine = 0) {
+    if (!Object.hasOwn(ITEMS, itemId) || !Number.isInteger(count) || count <= 0) return 0;
     const def = ITEMS[itemId];
-    if (!def || count <= 0) return false;
     let remaining = count;
 
     // 1. Stack onto existing slots
@@ -107,11 +106,15 @@ export class Inventory {
       if (!this.slots[i]) {
         const add = Math.min(remaining, def.stack);
         this.slots[i] = { id: itemId, count: add };
+        if (def.type === 'gun') {
+          this.slots[i].ammo = clampMagazine(magazine, def);
+          magazine = 0;
+        }
         remaining -= add;
       }
     }
 
-    return remaining < count;
+    return count - remaining;
   }
 
   removeItem(itemId, count = 1) {
@@ -131,10 +134,14 @@ export class Inventory {
   }
 
   consumeSelected(count = 1) {
-    const s = this.slots[this.selected];
+    return this.consumeSlot(this.selected, count);
+  }
+
+  consumeSlot(index, count = 1) {
+    const s = this.slots[index];
     if (!s || s.count < count) return false;
     s.count -= count;
-    if (s.count <= 0) this.slots[this.selected] = null;
+    if (s.count <= 0) this.slots[index] = null;
     return true;
   }
 
@@ -156,18 +163,31 @@ export class Inventory {
     this.slots[b] = sa;
   }
 
+  craftedSlots(recipe, nearCampfire) {
+    if (recipe.needsCampfire && !nearCampfire) return null;
+    if (!recipe.inputs.every((req) => this.countItem(req.id) >= req.count)) return null;
+    const draft = new Inventory();
+    draft.slots = this.slots.map((slot) => (slot ? { ...slot } : null));
+    for (const req of recipe.inputs) {
+      if (!draft.removeItem(req.id, req.count)) return null;
+    }
+    const { id, count } = recipe.output;
+    return draft.addItem(id, count) === count ? draft.slots : null;
+  }
+
   canCraft(recipe, nearCampfire = false) {
-    if (recipe.needsCampfire && !nearCampfire) return false;
-    return recipe.inputs.every((req) => this.countItem(req.id) >= req.count);
+    return this.craftedSlots(recipe, nearCampfire) !== null;
   }
 
   craft(recipeId, nearCampfire = false) {
     const recipe = RECIPES.find((r) => r.id === recipeId);
-    if (!recipe || !this.canCraft(recipe, nearCampfire)) return false;
-    for (const req of recipe.inputs) {
-      this.removeItem(req.id, req.count);
-    }
-    this.addItem(recipe.output.id, recipe.output.count);
+    if (!recipe) return false;
+    const slots = this.craftedSlots(recipe, nearCampfire);
+    if (!slots) return false;
+    this.slots = slots.map((slot, index) => {
+      const existing = this.slots[index];
+      return slot && existing?.id === slot.id && existing.count === slot.count ? existing : slot;
+    });
     return true;
   }
 
@@ -218,28 +238,32 @@ export class Inventory {
     return {
       slots: this.slots,
       selected: this.selected,
-      gunMag: this.gunMag,
     };
   }
 
   deserialize(data) {
-    if (!data) return;
     this.slots = new Array(INVENTORY_SIZE).fill(null);
-    if (Array.isArray(data.slots)) {
+    this.selected = Number.isInteger(data?.selected) && data.selected >= 0 && data.selected < HOTBAR_SIZE
+      ? data.selected
+      : 0;
+    const legacyMagazines = new Set();
+    if (Array.isArray(data?.slots)) {
       for (let i = 0; i < Math.min(INVENTORY_SIZE, data.slots.length); i++) {
         const s = data.slots[i];
-        if (s && ITEMS[s.id] && s.count > 0) {
-          this.slots[i] = { id: s.id, count: s.count };
+        if (!s || !Object.hasOwn(ITEMS, s.id) || !Number.isInteger(s.count) || s.count <= 0) continue;
+        const def = ITEMS[s.id];
+        this.slots[i] = { id: s.id, count: Math.min(s.count, def.stack) };
+        if (def.type === 'gun') {
+          this.slots[i].ammo = clampMagazine(s.ammo, def);
+          if (!Number.isInteger(s.ammo) && data.gunMag) legacyMagazines.add(s.id);
         }
       }
     }
-    this.selected = Math.max(0, Math.min(HOTBAR_SIZE - 1, data.selected || 0));
-    if (data.gunMag) {
-      this.gunMag = {
-        pistol: data.gunMag.pistol ?? ITEMS.pistol.magSize,
-        shotgun: data.gunMag.shotgun ?? ITEMS.shotgun.magSize,
-        rifle: data.gunMag.rifle ?? ITEMS.rifle.magSize,
-      };
+    for (const id of legacyMagazines) {
+      const selected = this.getSelectedSlot();
+      const matching = (slot) => slot?.id === id;
+      const slot = matching(selected) ? selected : this.slots.find(matching);
+      slot.ammo = clampMagazine(data.gunMag[id] ?? ITEMS[id].magSize, ITEMS[id]);
     }
   }
 }
