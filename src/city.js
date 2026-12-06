@@ -1,7 +1,21 @@
 import { BLOCK, CHUNK_SIZE, WORLD_SIZE_Y } from './constants.js';
+import { buildLegacyCityBlock } from './city-legacy.js';
 
 export const CITY_GROUND = 6;
-export const CITY_GENERATOR_VERSION = 3;
+export const CITY_GENERATOR_VERSION = 5;
+export const ANTIGRAVITY_CITY_VERSION = 4;
+const ANTIGRAVITY_WORLD_HEIGHT = 36;
+
+// Both releases used 3 on disk. The jungle release always stores shelf and chest state.
+export function cityVersionFromSave(save) {
+  const version = save.generatorVersion ?? 1;
+  return version === 3 && Array.isArray(save.lootedShelves) && save.chests
+    ? ANTIGRAVITY_CITY_VERSION : version;
+}
+
+export function worldHeight(version) {
+  return version <= 3 ? 28 : version === ANTIGRAVITY_CITY_VERSION ? ANTIGRAVITY_WORLD_HEIGHT : WORLD_SIZE_Y;
+}
 export const CITY_BASE = { x: 1, z: 1 };
 
 const STREET_INTERVAL = 32;
@@ -36,16 +50,22 @@ export function citySurface(x, z) {
   return BLOCK.GRASS_DEAD;
 }
 
-function addTree(set, treeX, baseY, treeZ, tall = false, rand = null) {
-  const trunkH = tall ? 4 + (rand && rand() < 0.5 ? 1 : 0) : 3;
-  if (baseY + trunkH + 2 >= WORLD_SIZE_Y) return;
+function addTree(set, treeX, baseY, treeZ, tall = false, rand = null, limit = ANTIGRAVITY_WORLD_HEIGHT, giant = false) {
+  const trunkH = giant ? 7 + Math.floor(rand() * 3) : tall ? 4 + (rand && rand() < 0.5 ? 1 : 0) : 3;
+  if (baseY + trunkH + 2 >= limit) return;
   for (let dy = 0; dy < trunkH; dy++) set(treeX, baseY + dy, treeZ, BLOCK.WOOD_LOG);
-  const crownR = tall ? 2 : 1;
+  const crownR = giant ? 3 : tall ? 2 : 1;
+  if (giant) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      set(treeX + dx, baseY, treeZ + dz, BLOCK.WOOD_LOG);
+      set(treeX + dx, baseY + 1, treeZ + dz, BLOCK.VINES);
+    }
+  }
   for (let dx = -crownR; dx <= crownR; dx++) {
     for (let dz = -crownR; dz <= crownR; dz++) {
-      if (tall && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+      if (tall && Math.abs(dx) === crownR && Math.abs(dz) === crownR) continue;
       set(treeX + dx, baseY + trunkH, treeZ + dz, BLOCK.LEAVES_DEAD);
-      if (Math.abs(dx) + Math.abs(dz) <= (tall ? 2 : 1)) {
+      if (Math.abs(dx) + Math.abs(dz) <= crownR) {
         set(treeX + dx, baseY + trunkH + 1, treeZ + dz, BLOCK.LEAVES_DEAD);
       }
       if (tall && Math.abs(dx) + Math.abs(dz) <= 1) {
@@ -53,7 +73,7 @@ function addTree(set, treeX, baseY, treeZ, tall = false, rand = null) {
       }
       // Hanging jungle vines beneath outer canopy leaves
       if (rand && (Math.abs(dx) === crownR || Math.abs(dz) === crownR) && rand() < 0.34) {
-        const vineLen = 1 + Math.floor(rand() * 2);
+        const vineLen = 1 + Math.floor(rand() * (giant ? 5 : 2));
         for (let v = 1; v <= vineLen; v++) {
           if (baseY + trunkH - v > baseY) set(treeX + dx, baseY + trunkH - v, treeZ + dz, BLOCK.VINES);
         }
@@ -64,10 +84,8 @@ function addTree(set, treeX, baseY, treeZ, tall = false, rand = null) {
 
 function buildLot(set, x0, z0, x1, z1, front, type, floors, random, version, styleRand) {
   const sr = styleRand || random;
-  const centerX = Math.floor((x0 + x1) / 2);
-  const centerZ = Math.floor((z0 + z1) / 2);
-  const doorX = front === 'west' ? x0 : front === 'east' ? x1 : centerX;
-  const doorZ = front === 'north' ? z0 : front === 'south' ? z1 : centerZ;
+  const expanded = version >= 5;
+  const limit = worldHeight(version);
 
   // Choose varied visual building archetypes in city v3
   let style = type;
@@ -90,7 +108,16 @@ function buildLot(set, x0, z0, x1, z1, front, type, floors, random, version, sty
     else if (style === 'townhouse') actualFloors = 2 + (sr() < 0.35 ? 1 : 0);
     else if (style === 'clinic') actualFloors = 1 + (sr() < 0.5 ? 1 : 0);
   }
-  const maxSafeFloors = Math.floor((WORLD_SIZE_Y - 4 - CITY_GROUND) / FLOOR_HEIGHT);
+  if (expanded) {
+    if (style === 'tower') actualFloors += front === 'east' || front === 'south' ? 2 : 1;
+    if (actualFloors === 1 && style === 'cottage') { x0++; x1--; }
+    if (actualFloors === 1 && style === 'clinic') { z0++; z1--; }
+  }
+  const centerX = Math.floor((x0 + x1) / 2);
+  const centerZ = Math.floor((z0 + z1) / 2);
+  const doorX = front === 'west' ? x0 : front === 'east' ? x1 : centerX;
+  const doorZ = front === 'north' ? z0 : front === 'south' ? z1 : centerZ;
+  const maxSafeFloors = Math.floor((limit - 4 - CITY_GROUND) / FLOOR_HEIGHT);
   actualFloors = Math.max(1, Math.min(actualFloors, maxSafeFloors));
 
   const isResidential = style === 'cottage' || style === 'townhouse' || style === 'apartments' || style === 'homes';
@@ -213,13 +240,23 @@ function buildLot(set, x0, z0, x1, z1, front, type, floors, random, version, sty
         for (let z = z0 + 1; z <= z1 - 1; z++) {
           if (ruinedTop && Math.abs(x - ruinCornerX) <= 2 && Math.abs(z - ruinCornerZ) <= 2) continue;
           if (sr() < 0.55) set(x, roof, z, BLOCK.GRASS_DEAD);
-          if (sr() < 0.35 && roof + 1 < WORLD_SIZE_Y) set(x, roof + 1, z, BLOCK.JUNGLE_BUSH);
+          if (sr() < 0.35 && roof + 1 < limit) set(x, roof + 1, z, BLOCK.JUNGLE_BUSH);
         }
       }
-      if (roof + 5 < WORLD_SIZE_Y) {
+      if (roof + 5 < limit) {
         const tx = ruinCornerX === x0 ? x1 - 2 : x0 + 2;
         const tz = ruinCornerZ === z0 ? z1 - 2 : z0 + 2;
-        addTree(set, tx, roof + 1, tz, false, sr);
+        addTree(set, tx, roof + 1, tz, false, sr, limit);
+      }
+      if (expanded && style === 'tower') {
+        // Broken mechanical penthouse with a slim antenna against the skyline.
+        for (let x = centerX - 1; x <= centerX + 1; x++) {
+          for (let z = centerZ - 1; z <= centerZ + 1; z++) {
+            set(x, roof + 1, z, BLOCK.MOSSY_CONCRETE);
+            if (x !== centerX || z === centerZ) set(x, roof + 2, z, BLOCK.CONCRETE);
+          }
+        }
+        for (let h = 3; h <= 5; h++) set(centerX, roof + h, centerZ, BLOCK.LAMP_POST);
       }
     } else if (style === 'townhouse') {
       // Decorative gable ridge + green rooftop bushes
@@ -252,7 +289,7 @@ function buildLot(set, x0, z0, x1, z1, front, type, floors, random, version, sty
           const length = Math.min(topY - minY, 2 + Math.floor(sr() * (actualFloors * 3)));
           for (let dy = 0; dy < length; dy++) {
             const vy = topY - dy;
-            if (vy < minY || vy >= WORLD_SIZE_Y) continue;
+            if (vy < minY || vy >= limit) continue;
             if (s.axis === 'x') set(p, vy, s.fixed, BLOCK.VINES);
             else set(s.fixed, vy, p, BLOCK.VINES);
           }
@@ -399,19 +436,22 @@ function streetLamp(set, x, z) {
   set(x, FIRST_FLOOR + 2, z, BLOCK.STREETLIGHT);
 }
 
-function park(set, x0, z0, x1, z1, starter, rand) {
+function park(set, x0, z0, x1, z1, starter, rand, version) {
   const x = Math.floor((x0 + x1) / 2);
   const z = Math.floor((z0 + z1) / 2);
   for (let i = x0; i <= x1; i++) set(i, CITY_GROUND, z, BLOCK.SIDEWALK);
   for (let i = z0; i <= z1; i++) set(x, CITY_GROUND, i, BLOCK.SIDEWALK);
   // Lush overgrown jungle park trees with hanging vines!
-  for (const [treeX, treeZ] of [[x0 + 1, z0 + 1], [x1 - 1, z0 + 1], [x0 + 1, z1 - 1]]) {
-    addTree(set, treeX, FIRST_FLOOR, treeZ, true, rand);
+  const trees = [[x0 + 1, z0 + 1], [x1 - 1, z0 + 1], [x0 + 1, z1 - 1]];
+  const giant = version >= 5 && !starter;
+  for (const [index, [treeX, treeZ]] of trees.entries()) {
+    addTree(set, treeX, FIRST_FLOOR, treeZ, true, rand, worldHeight(version), giant && index === 0);
   }
   // Wild ferns & jungle bushes reclaiming the park grass
   for (let px = x0; px <= x1; px++) {
     for (let pz = z0; pz <= z1; pz++) {
       if (px === x || pz === z) continue;
+      if (version >= 5 && trees.some(([tx, tz]) => Math.abs(px - tx) + Math.abs(pz - tz) <= (giant ? 1 : 0))) continue;
       if (px >= x1 - 2 && pz >= z1 - 2 && starter) continue;
       if (rand && rand() < 0.34) set(px, FIRST_FLOOR, pz, BLOCK.JUNGLE_BUSH);
     }
@@ -434,6 +474,7 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
   const floraRand = randomAt(bx * 31 + 521, bz * 37 - 911);
   const district = randomAt(Math.floor(bx / 3) - 79, Math.floor(bz / 3) + 341)();
   const central = Math.abs(bx) <= 1 && Math.abs(bz) <= 1;
+  const jungle = version >= 5 && !central && randomAt(bx + 309, bz - 913)() < 0.18;
   for (let lotX = 0; lotX < 2; lotX++) {
     for (let lotZ = 0; lotZ < 2; lotZ++) {
       const [left, right] = LOT_SPANS[lotX];
@@ -441,8 +482,8 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
       const starter = bx === -1 && bz === -1 && lotX === 1 && lotZ === 1;
       const plaza = bx === 0 && bz === 0 && lotX === 0 && lotZ === 0;
       const styleRand = randomAt(bx * 17 + lotX * 7 + 53, bz * 19 + lotZ * 11 - 29);
-      if (starter || plaza || random() < 0.16) {
-        park(set, x + left, z + north, x + right, z + south, starter, version >= 3 ? styleRand : null);
+      if (starter || plaza || (jungle && lotX === 0) || random() < 0.16) {
+        park(set, x + left, z + north, x + right, z + south, starter, styleRand, version);
       } else {
         const type = central && (lotX === lotZ || random() < 0.5) ? 'shops' :
           district < 0.24 ? 'workshop' : district < 0.72 ? 'homes' : 'shops';
@@ -467,7 +508,7 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
     }
     // Occasional overgrown jungle tree along wide alley intersections
     if (floraRand() < 0.65) {
-      addTree(set, x + 16, FIRST_FLOOR, z + 16, true, floraRand);
+      addTree(set, x + 16, FIRST_FLOOR, z + 16, true, floraRand, worldHeight(version), jungle);
     }
   }
 
@@ -476,7 +517,7 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
 
   // Much rarer car spawns (~3.5x rarer outside starter central block, keeping (0,0) deterministic for gameplay & tests!)
   const isStarterBlock = bx === 0 && bz === 0;
-  const spawnHorizCar = version >= 3 ? (isStarterBlock || random() < 0.22) : (central || random() < 0.7);
+  const spawnHorizCar = isStarterBlock || random() < (version >= 5 ? 0.15 : 0.22);
   if (spawnHorizCar) {
     const carX = x + 12 + (isStarterBlock && version >= 3 ? 0 : Math.floor(random() * 7));
     if (!registerCar?.(carX + 1, FIRST_FLOOR, z + 2, 1, 0)) {
@@ -485,7 +526,7 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
       set(carX + 2, FIRST_FLOOR, z + 2, BLOCK.CAR_TRUNK_X);
     }
   }
-  const spawnVertCar = version >= 3 ? (!isStarterBlock && random() < 0.16) : (random() < 0.6);
+  const spawnVertCar = !isStarterBlock && random() < (version >= 5 ? 0.11 : 0.16);
   if (spawnVertCar) {
     const carZ = z + 14 + Math.floor(random() * 7);
     if (!registerCar?.(x + 2, FIRST_FLOOR, carZ + 1, 0, 1)) {
@@ -511,6 +552,9 @@ export function generateCityChunk(originX, originZ, setLocal, randomAt, version 
   const lastX = Math.floor((originX + CHUNK_SIZE - 1 - STREET_OFFSET) / STREET_INTERVAL);
   const lastZ = Math.floor((originZ + CHUNK_SIZE - 1 - STREET_OFFSET) / STREET_INTERVAL);
   for (let bx = firstX; bx <= lastX; bx++) {
-    for (let bz = firstZ; bz <= lastZ; bz++) buildCityBlock(set, bx, bz, randomAt, version, registerCar);
+    for (let bz = firstZ; bz <= lastZ; bz++) {
+      if (version <= 3) buildLegacyCityBlock(set, bx, bz, randomAt, version, registerCar);
+      else buildCityBlock(set, bx, bz, randomAt, version, registerCar);
+    }
   }
 }

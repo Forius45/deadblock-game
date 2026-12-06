@@ -76,8 +76,7 @@ export class AtmosphereSystem {
     this.scene.add(this.weatherPoints);
 
     // Dynamic weather state (calm long sunny stretches, rarer storms!)
-    this.weatherId = 'clear';
-    this.weatherTimer = 260 + Math.random() * 140;
+    this.setWeather('clear');
 
     // 4. Bullet tracers
     this.tracers = [];
@@ -89,8 +88,9 @@ export class AtmosphereSystem {
 
   setWeather(id, remaining) {
     this.weatherId = Object.hasOwn(WEATHER, id) ? id : 'clear';
-    const baseDuration = this.weatherId === 'clear' ? 260 : 65;
-    const spread = this.weatherId === 'clear' ? 160 : 45;
+    const clear = this.weatherId === 'clear';
+    const baseDuration = clear ? 450 : 50;
+    const spread = clear ? 180 : 30;
     this.weatherTimer = Number.isFinite(remaining) ? Math.max(0, remaining) : baseDuration + Math.random() * spread;
   }
 
@@ -107,19 +107,11 @@ export class AtmosphereSystem {
   }
 
   advanceWeather(dt, onWeatherChange) {
-    // Slower, more natural climate pacing: 4.5-7 min clear weather, ~1-1.8 min storm
     this.weatherTimer -= dt;
-    if (this.weatherTimer <= 0) {
-      if (this.weatherId === 'clear') {
-        const hazards = ['acid_rain', 'rad_storm', 'blizzard'];
-        this.weatherId = hazards[Math.floor(Math.random() * hazards.length)];
-        this.weatherTimer = 65 + Math.random() * 45;
-      } else {
-        this.weatherId = 'clear';
-        this.weatherTimer = 280 + Math.random() * 150;
-      }
-      onWeatherChange(this.getWeather());
-    }
+    if (this.weatherTimer > 0) return;
+    const hazards = ['acid_rain', 'rad_storm', 'blizzard'];
+    this.setWeather(this.weatherId === 'clear' ? hazards[Math.floor(Math.random() * hazards.length)] : 'clear');
+    onWeatherChange(this.getWeather());
   }
 
   update(dt, playerPos, dayFactor, sunsetFactor) {

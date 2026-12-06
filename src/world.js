@@ -6,7 +6,7 @@ import {
   WORLD_SIZE_Y,
 } from './constants.js';
 import { ATLAS_TILES } from './textures.js';
-import { CITY_GENERATOR_VERSION, generateCityChunk } from './city.js';
+import { CITY_GENERATOR_VERSION, generateCityChunk, worldHeight } from './city.js';
 import { BLOCK_MODELS, doorModel } from './block-models.js';
 
 const RENDER_RADIUS = 3; // 7x7 = 49 active rendered chunks (~56 blocks radius, matches fog!)
@@ -344,7 +344,9 @@ export class VoxelWorld {
     this.clearAll();
     this.seed = seed;
     this.claimedParking = new Set(Array.isArray(movedCars) ? movedCars.map(car => car?.id) : []);
-    this.generatorVersion = [2, CITY_GENERATOR_VERSION].includes(generatorVersion) ? generatorVersion : 1;
+    this.generatorVersion = Number.isInteger(generatorVersion) && generatorVersion >= 1 && generatorVersion <= CITY_GENERATOR_VERSION
+      ? generatorVersion : 1;
+    this.sizeY = worldHeight(this.generatorVersion);
 
     // Index saved diffs by chunk for instant lookup during infinite streaming
     if (savedDiffs && typeof savedDiffs === 'object') {
@@ -985,7 +987,7 @@ export class VoxelWorld {
     });
   }
 
-  raycast(origin, direction, maxDist = 5.2, solidOnly = false) {
+  raycast(origin, direction, maxDist = 5.2, solidOnly = false, skipFoliage = false) {
     const epsilon = 1e-8;
     const point = [origin.x, origin.y, origin.z];
     const vector = [direction.x, direction.y, direction.z];
@@ -1008,6 +1010,7 @@ export class VoxelWorld {
     const probe = (x, y, z, normalAxis, distance) => {
       const blockId = this.getBlock(x, y, z);
       if (blockId === BLOCK.AIR || (solidOnly && !BLOCK_INFO[blockId]?.solid)) return null;
+      if (skipFoliage && (blockId === BLOCK.JUNGLE_BUSH || blockId === BLOCK.VINES)) return null;
       return {
         x, y, z, blockId, dist: distance,
         nx: normalAxis === 0 ? -step[0] : 0,

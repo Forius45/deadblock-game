@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { cityVersionFromSave } from '../src/city.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { BLOCK, BLOCK_INFO } from '../src/constants.js';
@@ -42,7 +44,7 @@ test('generated stair flights can be walked from the approach to the landing', (
     const { world } = city(seed);
     for (let x = -14; x < 40; x++)
       for (let z = -14; z < 40; z++)
-        for (const y of [7, 11]) {
+        for (let y = 7; y < world.sizeY - 4; y += 4) {
           const direction = BLOCK_INFO[world.getBlock(x, y, z)]?.stair;
           if (
             !direction ||
@@ -280,5 +282,42 @@ test('wild animals spawn, react to hunting, and weather cycles are much slower',
   assert.equal(killed, true);
 
   const atmo = new AtmosphereSystem(scene);
-  assert.ok(atmo.weatherTimer >= 240, 'clear weather should last at least 4 minutes');
+  assert.ok(atmo.weatherTimer >= 450);
+  atmo.advanceWeather(630, () => {});
+  assert.ok(atmo.weatherTimer >= 50 && atmo.weatherTimer <= 80);
+  atmo.advanceWeather(80, () => {});
+  assert.equal(atmo.weatherId, 'clear');
+  assert.ok(atmo.weatherTimer >= 450);
+});
+
+test('old cities regenerate the exact blocks and parking from each release', () => {
+  const variants = [
+    [{ generatorVersion: 2 }, 'cabd08896d7db2772a1fd1e470749229996168218cd8c7c0503d02b70e16e4d0'],
+    [{ generatorVersion: 3 }, '16b30b29afbef22d2d55b36b1e5bec39eff2671ee64587e82edef2246dca213e'],
+    [{ generatorVersion: 3, lootedShelves: [], chests: {} }, 'f7f89f25b7b2dac6bba0dc992766468f9ef6bc3a8632035d7030cd3d6d7a6333'],
+  ];
+  for (const [save, expected] of variants) {
+    const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+    world.updateAround = () => {};
+    world.generate(42019, null, 8, 8, cityVersionFromSave(save));
+    const hash = createHash('sha256');
+    for (let cx = -2; cx <= 2; cx++) {
+      for (let cz = -2; cz <= 2; cz++) {
+        world.generateChunkData(cx, cz);
+        const chunk = world.chunkData.get(`${cx},${cz}`);
+        hash.update(chunk.blocks);
+        hash.update(JSON.stringify(chunk.parking.map(car => [car.x - 0.5, car.z - 0.5])));
+      }
+    }
+    assert.equal(hash.digest('hex'), expected);
+  }
+});
+
+test('wildlife can spawn under trees and stays out of covered rooms', () => {
+  const { world, scene } = city();
+  const wildlife = new WildlifeManager(scene, world, null);
+  world.setBlock(8, 11, 12, BLOCK.LEAVES_DEAD);
+  assert.ok(wildlife.spawnAnimal(8.5, 12.5, 'deer_doe'));
+  world.setBlock(9, 11, 12, BLOCK.CONCRETE);
+  assert.equal(wildlife.spawnAnimal(9.5, 12.5, 'deer_doe'), null);
 });

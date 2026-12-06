@@ -21,7 +21,7 @@ import {
   walkAxis,
 } from './player-body.js';
 import { VoxelWorld } from './world.js';
-import { CITY_BASE, CITY_GROUND } from './city.js';
+import { CITY_BASE, CITY_GROUND, cityVersionFromSave } from './city.js';
 import { ParticleSystem, ZombieManager } from './zombies.js';
 import { WildlifeManager } from './wildlife.js';
 import { DropManager } from './drops.js';
@@ -553,7 +553,7 @@ function searchShelf(x, y, z) {
     const added = inventory.addItem(item.id, item.count);
     const leftover = item.count - added;
     if (leftover > 0) {
-      dropMgr.spawn(item.id, leftover, x + 0.5, y + 0.65, z + 0.5, { notify: true });
+      dropMgr.spawn(item.id, leftover, player.pos.x, player.pos.y + 0.55, player.pos.z, { notify: true });
     }
     if (ITEMS[item.id]) names.push(`${ITEMS[item.id].name} ×${item.count}`);
   }
@@ -847,7 +847,7 @@ function continueSavedGame() {
   }
   resetSession();
   const saved = data.player;
-  world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, data.generatorVersion ?? 1, data.vehicles?.moved);
+  world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, cityVersionFromSave(data), data.vehicles?.moved);
   inventory.deserialize(data.inventory);
   avatar.setBackpack(inventory.backpack);
   if (Array.isArray(data.lootedShelves)) {
@@ -1753,7 +1753,7 @@ function handleRightClick() {
   if (appState !== 'playing') return;
   const origin = eye.clone();
   const dir = getCameraDir();
-  const hit = world.raycast(origin, dir, 5.0);
+  const hit = world.raycast(origin, dir, 5.0, false, true);
 
   // 1a. Toggle full 2-block-tall Minecraft Door if looking at either half!
   const item = inventory.getSelectedItem();
@@ -2194,6 +2194,14 @@ function updateDayNight(dt) {
   const nearby = [];
   let nearCampfire = false;
   let nearFurnace = false;
+  const stationOrigin = new THREE.Vector3(player.pos.x, player.pos.y + 1.35, player.pos.z);
+  const stationReachable = (x, y, z, range) => {
+    const direction = new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5).sub(stationOrigin);
+    const distance = direction.length();
+    if (distance > range) return false;
+    const blocker = world.raycast(stationOrigin, direction.normalize(), distance, true);
+    return !blocker || (blocker.x === x && blocker.y === y && blocker.z === z);
+  };
 
   for (const lb of world.lightBlocks.values()) {
     if (lb.blockId === BLOCK.STREETLIGHT && (pz.powerOutageTriggered || dayFactor >= 0.75)) continue;
@@ -2204,11 +2212,7 @@ function updateDayNight(dt) {
     if (d2 < 34 * 34) {
       nearby.push({ lb, d2 });
       if ((lb.blockId === BLOCK.CAMPFIRE || lb.blockId === BLOCK.FURNACE) && d2 < 36) {
-        const origin = new THREE.Vector3(player.pos.x, player.pos.y + 1.0, player.pos.z);
-        const direction = new THREE.Vector3(lb.x + 0.5, lb.y + 0.5, lb.z + 0.5).sub(origin);
-        const distance = direction.length();
-        const visible = !world.raycast(origin, direction.normalize(), Math.max(0.01, distance - 0.6), true);
-        if (visible) {
+        if (stationReachable(lb.x, lb.y, lb.z, 5.5)) {
           if (lb.blockId === BLOCK.CAMPFIRE) nearCampfire = true;
           if (lb.blockId === BLOCK.FURNACE) nearFurnace = true;
         }
@@ -2217,15 +2221,16 @@ function updateDayNight(dt) {
   }
   nearby.sort((a, b) => a.d2 - b.d2);
 
-  // Detect nearby Workbench within 4 blocks
+  // A wall or floor between the player and a station blocks crafting.
   let nearWorkbench = false;
   const pbx = Math.floor(player.pos.x);
   const pby = Math.floor(player.pos.y);
   const pbz = Math.floor(player.pos.z);
-  for (let dx = -4; dx <= 4 && !nearWorkbench; dx++) {
-    for (let dy = -1; dy <= 2 && !nearWorkbench; dy++) {
-      for (let dz = -4; dz <= 4 && !nearWorkbench; dz++) {
-        if (world.getBlock(pbx + dx, pby + dy, pbz + dz) === BLOCK.WORKBENCH) {
+  for (let dx = -5; dx <= 5 && !nearWorkbench; dx++) {
+    for (let dy = -2; dy <= 3 && !nearWorkbench; dy++) {
+      for (let dz = -5; dz <= 5 && !nearWorkbench; dz++) {
+        const x = pbx + dx, y = pby + dy, z = pbz + dz;
+        if (world.getBlock(x, y, z) === BLOCK.WORKBENCH && stationReachable(x, y, z, 5.5)) {
           nearWorkbench = true;
         }
       }
@@ -2613,32 +2618,37 @@ function tick(now) {
   const dir = getCameraDir();
   const blockHit = driving ? null : world.raycast(origin, dir, 5.0);
 
-  if (blockHit) {
+  const foliage = blockHit?.blockId === BLOCK.JUNGLE_BUSH || blockHit?.blockId === BLOCK.VINES;
+  const interact = foliage ? world.raycast(origin, dir, 5, false, true) : null;
+  const usable = interact && BLOCK_INFO[interact.blockId];
+  const target = (usable?.isDoor || usable?.isShelf || usable?.isChest || usable?.isBed ||
+    usable?.isFurnace || usable?.isWorkbench) ? interact : blockHit;
+  if (target) {
     selectionBox.visible = true;
-    const bInfo = BLOCK_INFO[blockHit.blockId];
-    if (bInfo?.isBed && bInfo.mate && world.getBlock(blockHit.x + bInfo.dx, blockHit.y, blockHit.z + bInfo.dz) === bInfo.mate) {
+    const bInfo = BLOCK_INFO[target.blockId];
+    if (bInfo?.isBed && bInfo.mate && world.getBlock(target.x + bInfo.dx, target.y, target.z + bInfo.dz) === bInfo.mate) {
       selectionBox.scale.set(bInfo.dx ? 2 : 1, 0.62, bInfo.dz ? 2 : 1);
-      selectionBox.position.set(blockHit.x + 0.5 + bInfo.dx * 0.5, blockHit.y + 0.31, blockHit.z + 0.5 + bInfo.dz * 0.5);
+      selectionBox.position.set(target.x + 0.5 + bInfo.dx * 0.5, target.y + 0.31, target.z + 0.5 + bInfo.dz * 0.5);
     } else {
       selectionBox.scale.set(1, 1, 1);
-      selectionBox.position.set(blockHit.x + 0.5, blockHit.y + 0.5, blockHit.z + 0.5);
+      selectionBox.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5);
     }
     const canRepair = bInfo?.repairable && inventory.getSelectedItem()?.canRepair &&
-      world.blockDamage.has(world.damageKey(blockHit.x, blockHit.y, blockHit.z));
+      world.blockDamage.has(world.damageKey(target.x, target.y, target.z));
     if (canRepair) {
       el.targetInfo.textContent = '[ПКМ] Починить укрепление';
       el.targetInfo.classList.remove('hidden');
-    } else if (blockHit.blockId === BLOCK.DOOR_CLOSED || blockHit.blockId === BLOCK.DOOR_TOP_CLOSED) {
+    } else if (target.blockId === BLOCK.DOOR_CLOSED || target.blockId === BLOCK.DOOR_TOP_CLOSED) {
       el.targetInfo.textContent = '[ПКМ] Открыть дверь';
       el.targetInfo.classList.remove('hidden');
-    } else if (blockHit.blockId === BLOCK.DOOR_OPEN || blockHit.blockId === BLOCK.DOOR_TOP_OPEN) {
+    } else if (target.blockId === BLOCK.DOOR_OPEN || target.blockId === BLOCK.DOOR_TOP_OPEN) {
       el.targetInfo.textContent = '[ПКМ] Закрыть дверь';
       el.targetInfo.classList.remove('hidden');
     } else if (bInfo?.isBed) {
       el.targetInfo.textContent = '[ПКМ] Поспать на кровати (восстановит бодрость и HP)';
       el.targetInfo.classList.remove('hidden');
     } else if (bInfo?.isShelf) {
-      const shelfKey = `${blockHit.x},${blockHit.y},${blockHit.z}`;
+      const shelfKey = `${target.x},${target.y},${target.z}`;
       el.targetInfo.textContent = lootedShelves.has(shelfKey) ? 'Стеллаж (пусто)' : '[ПКМ] Обыскать стеллаж';
       el.targetInfo.classList.remove('hidden');
     } else if (bInfo?.isChest) {
@@ -2650,11 +2660,11 @@ function tick(now) {
     } else if (bInfo?.isWorkbench) {
       el.targetInfo.textContent = '[ПКМ] Верстак (продвинутый крафт)';
       el.targetInfo.classList.remove('hidden');
-    } else if (blockHit.blockId === BLOCK.CRATE) {
+    } else if (target.blockId === BLOCK.CRATE) {
       el.targetInfo.textContent = '[ЛКМ] Взломать ящик с припасами';
       el.targetInfo.classList.remove('hidden');
     } else if (bInfo) {
-      const dmg = world.blockDamage.get(world.damageKey(blockHit.x, blockHit.y, blockHit.z)) || 0;
+      const dmg = world.blockDamage.get(world.damageKey(target.x, target.y, target.z)) || 0;
       const repHint = bInfo.repairable && dmg > 0 ? ' • [ПКМ Молотком — починить]' : '';
       el.targetInfo.textContent = bInfo.name + repHint;
       el.targetInfo.classList.remove('hidden');
@@ -2668,16 +2678,16 @@ function tick(now) {
   avatar.setHeldItem(held);
 
   const nearbyCar = driving || fleet.nearest(player.pos);
-  if (nearbyCar && !driving) {
+  const targetInfo = BLOCK_INFO[target?.blockId];
+  const isActionable = targetInfo && (targetInfo.isDoor || targetInfo.isBed || targetInfo.isShelf ||
+    targetInfo.isChest || targetInfo.isFurnace || targetInfo.isWorkbench || targetInfo.isCrate);
+  if (nearbyCar && !driving && !isActionable) {
     const repairPrompt = held?.canRepair && nearbyCar.condition < 100 ? ' • [ПКМ] Починить (1 металл)' : '';
     el.targetInfo.textContent = `Enter — сесть в машину • ⛽ ${Math.round(nearbyCar.fuel)}% • 🔧 ${Math.round(nearbyCar.condition)}%${repairPrompt}`;
     el.targetInfo.classList.remove('hidden');
   } else if (driving) {
     el.targetInfo.classList.add('hidden');
-  } else if (!blockHit || (!BLOCK_INFO[blockHit.blockId]?.isDoor && !BLOCK_INFO[blockHit.blockId]?.isBed &&
-      !BLOCK_INFO[blockHit.blockId]?.isShelf && !BLOCK_INFO[blockHit.blockId]?.isChest &&
-      !BLOCK_INFO[blockHit.blockId]?.isFurnace && !BLOCK_INFO[blockHit.blockId]?.isWorkbench &&
-      blockHit.blockId !== BLOCK.CRATE)) {
+  } else if (!isActionable) {
     const dropHint = dropMgr.getNearestHint(player.pos, inventory, !driving);
     if (dropHint && ITEMS[dropHint.itemId]) {
       const itemName = ITEMS[dropHint.itemId].name;

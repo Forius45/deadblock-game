@@ -166,7 +166,10 @@ export class WildlifeManager {
     const bz = Math.floor(z);
     const groundY = CITY_GROUND + 1;
     if (!this.world.isSolid(bx, groundY - 1, bz)) return null;
-    if (this.world.isUnderRoof(x, groundY, z)) return null;
+    for (let y = groundY + 2; y < this.world.sizeY; y++) {
+      const block = this.world.getBlock(bx, y, bz);
+      if (block !== BLOCK.LEAVES_DEAD && BLOCK_INFO[block]?.solid) return null;
+    }
     if (this.collidesAt(x, groundY, z, radius, height)) return null;
 
     const spec = getAnimalParts(chosen);
@@ -311,6 +314,8 @@ export class WildlifeManager {
         const dist = 16 + Math.random() * 24;
         const sx = playerPos.x + Math.cos(angle) * dist;
         const sz = playerPos.z + Math.sin(angle) * dist;
+        const floor = this.world.getBlock(Math.floor(sx), CITY_GROUND, Math.floor(sz));
+        if (tries < 5 && floor !== BLOCK.GRASS_DEAD && floor !== BLOCK.DIRT) continue;
         if (this.spawnAnimal(sx, sz)) break;
       }
     }

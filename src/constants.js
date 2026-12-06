@@ -653,7 +653,7 @@ export const RECIPES = [
 ];
 
 export const WORLD_SIZE_X = 96;
-export const WORLD_SIZE_Y = 36;
+export const WORLD_SIZE_Y = 44;
 export const WORLD_SIZE_Z = 96;
 export const CHUNK_SIZE = 16;
 
