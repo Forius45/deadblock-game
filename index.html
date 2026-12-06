@@ -23,6 +23,7 @@
       <div id="party-status" class="hud-badge hidden"></div>
       <div class="hud-badge" id="hud-kills">Зомби убито: 0</div>
       <div class="hud-badge" id="hud-flashlight">Фонарик [F]: ВЫКЛ</div>
+      <div class="hud-badge" id="hud-fps">FPS: —</div>
     </div>
 
     <!-- Project Zomboid Status Moodles -->
@@ -244,6 +245,21 @@
         <label for="opt-volume">Громкость звука: <span id="val-volume">65%</span></label>
         <input id="opt-volume" type="range" min="0" max="100" step="5" value="65" />
       </div>
+      <div class="setting-item">
+        <label for="opt-fps-limit">Частота кадров (мониторы 60 Гц — без ограничений)</label>
+        <select id="opt-fps-limit" class="setting-select">
+          <option value="0">Без ограничений (частота монитора / макс.)</option>
+          <option value="60">60 Гц / FPS</option>
+          <option value="90">90 Гц / FPS</option>
+          <option value="120">120 Гц / FPS</option>
+          <option value="144">144 Гц / FPS</option>
+          <option value="165">165 Гц / FPS</option>
+          <option value="240">240 Гц / FPS</option>
+        </select>
+      </div>
+      <div class="setting-item setting-check">
+        <label><input id="opt-show-fps" type="checkbox" checked /> Показывать счётчик FPS и время кадра</label>
+      </div>
       <div class="setting-item" id="current-face-row" hidden>
         <label for="current-face">Лицо персонажа (в игре: клавиша <b>U</b>)</label>
         <div id="settings-face-picker" class="face-picker"></div>
@@ -391,6 +407,82 @@
         <div>
           <div id="storage-inventory-title" class="section-title">Ваш инвентарь</div>
           <div id="chest-player-grid" class="inv-grid chest-player-grid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FURNACE SMELTING MODAL -->
+  <div id="menu-furnace" class="screen hidden">
+    <div class="panel inv-panel station-panel furnace-panel">
+      <div class="inv-header">
+        <h2>🔥 ПЕЧКА — ПЛАВКА И ГОТОВКА</h2>
+        <div style="display:flex; gap:8px;">
+          <button id="btn-furnace-take-all" class="btn small primary" type="button">Забрать готовое</button>
+          <button id="btn-close-furnace" class="btn small" type="button">Закрыть [E]</button>
+        </div>
+      </div>
+      <div class="furnace-body">
+        <div class="furnace-chamber">
+          <div class="furnace-schematic">
+            <div class="furnace-col">
+              <div class="furnace-slot-wrap">
+                <span class="furnace-slot-label">Сырьё</span>
+                <button id="furnace-slot-input" class="slot station-slot" type="button" title="Сырьё (клик — забрать)"></button>
+              </div>
+              <div class="furnace-flame-box" title="Запас огня">
+                <div class="furnace-flame-bar"><div id="furnace-flame-fill" class="furnace-flame-fill"></div></div>
+                <span id="furnace-burn-text" class="furnace-sub">Огонь погашен</span>
+              </div>
+              <div class="furnace-slot-wrap">
+                <span class="furnace-slot-label">Топливо</span>
+                <button id="furnace-slot-fuel" class="slot station-slot" type="button" title="Топливо (клик — забрать)"></button>
+              </div>
+            </div>
+            <div class="furnace-arrow-col">
+              <div class="furnace-progress-track"><div id="furnace-progress-fill" class="furnace-progress-fill"></div></div>
+              <div id="furnace-recipe-label" class="furnace-recipe-label">Положите сырьё и топливо</div>
+            </div>
+            <div class="furnace-col">
+              <div class="furnace-slot-wrap">
+                <span class="furnace-slot-label">Готово</span>
+                <button id="furnace-slot-output" class="slot station-slot output-slot" type="button" title="Готовый результат (клик — забрать)"></button>
+              </div>
+            </div>
+          </div>
+          <div class="section-title" style="margin-top:12px;">Быстрая загрузка рецептов</div>
+          <div id="furnace-recipes-strip" class="furnace-recipes-strip"></div>
+        </div>
+        <div class="station-inv-col">
+          <div class="section-title">Ваш инвентарь · клик загружает сырьё / топливо</div>
+          <div class="furnace-mode-row">
+            <button id="furnace-mode-auto" class="btn small primary" type="button">Авто</button>
+            <button id="furnace-mode-input" class="btn small" type="button">В сырьё</button>
+            <button id="furnace-mode-fuel" class="btn small" type="button">В топливо</button>
+          </div>
+          <div id="furnace-player-grid" class="inv-grid station-player-grid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WORKBENCH CRAFTING MODAL -->
+  <div id="menu-workbench" class="screen hidden">
+    <div class="panel inv-panel station-panel workbench-panel">
+      <div class="inv-header">
+        <h2>🛠 ВЕРСТАК — МАСТЕРСКАЯ ВЫЖИВШЕГО</h2>
+        <button id="btn-close-workbench" class="btn small" type="button">Закрыть [E]</button>
+      </div>
+      <div id="wb-categories" class="wb-categories"></div>
+      <div class="wb-body">
+        <div class="wb-catalog-col">
+          <div class="section-title">Чертежи и рецепты</div>
+          <div id="wb-recipe-list" class="wb-recipe-list"></div>
+        </div>
+        <div class="wb-detail-col">
+          <div id="wb-detail" class="wb-detail"></div>
+          <div class="section-title" style="margin-top:10px;">Ресурсы в инвентаре</div>
+          <div id="wb-player-grid" class="inv-grid wb-player-grid"></div>
         </div>
       </div>
     </div>

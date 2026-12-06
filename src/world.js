@@ -15,6 +15,105 @@ const RENDER_RADIUS = 3; // 7x7 = 49 active rendered chunks (~56 blocks radius, 
 const DATA_RADIUS = RENDER_RADIUS + 1;
 const UNLOAD_RADIUS = RENDER_RADIUS + 3;
 
+// Precomputed flat lookup tables (avoid object/hash lookups inside hot voxel loops!)
+const LUT_SIZE = 256;
+const SOLID_LUT = new Uint8Array(LUT_SIZE);
+const OPAQUE_LUT = new Uint8Array(LUT_SIZE);
+const TRANSPARENT_LUT = new Uint8Array(LUT_SIZE);
+const LIGHT_LUT = new Uint8Array(LUT_SIZE);
+TRANSPARENT_LUT[0] = 1;
+for (const [idStr, info] of Object.entries(BLOCK_INFO)) {
+  const id = Number(idStr);
+  if (id >= 0 && id < LUT_SIZE && info) {
+    if (info.solid) SOLID_LUT[id] = 1;
+    if (info.transparent) TRANSPARENT_LUT[id] = 1;
+    if (info.solid && !info.transparent) OPAQUE_LUT[id] = 1;
+    if (info.light) LIGHT_LUT[id] = 1;
+  }
+}
+
+// Reusable growable typed-array geometry builder (eliminates GC spikes during fast chunk streaming!)
+class MeshScratch {
+  constructor(initVerts = 8192, initIndices = 12288) {
+    this.vCap = initVerts;
+    this.iCap = initIndices;
+    this.pos = new Float32Array(this.vCap * 3);
+    this.nrm = new Float32Array(this.vCap * 3);
+    this.uv = new Float32Array(this.vCap * 2);
+    this.col = new Float32Array(this.vCap * 3);
+    this.idx = new Uint32Array(this.iCap);
+    this.vCount = 0;
+    this.iCount = 0;
+  }
+
+  reset() {
+    this.vCount = 0;
+    this.iCount = 0;
+  }
+
+  ensureVerts(add) {
+    const need = this.vCount + add;
+    if (need <= this.vCap) return;
+    let next = this.vCap;
+    while (next < need) next <<= 1;
+    const growF32 = (old, stride) => {
+      const arr = new Float32Array(next * stride);
+      arr.set(old.subarray(0, this.vCount * stride));
+      return arr;
+    };
+    this.pos = growF32(this.pos, 3);
+    this.nrm = growF32(this.nrm, 3);
+    this.uv = growF32(this.uv, 2);
+    this.col = growF32(this.col, 3);
+    this.vCap = next;
+  }
+
+  ensureIndices(add) {
+    const need = this.iCount + add;
+    if (need <= this.iCap) return;
+    let next = this.iCap;
+    while (next < need) next <<= 1;
+    const arr = new Uint32Array(next);
+    arr.set(this.idx.subarray(0, this.iCount));
+    this.idx = arr;
+    this.iCap = next;
+  }
+
+  toGeometry() {
+    if (this.vCount === 0 || this.iCount === 0) return null;
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, this.vCount * 3), 3));
+    geom.setAttribute('normal', new THREE.BufferAttribute(this.nrm.slice(0, this.vCount * 3), 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(0, this.vCount * 2), 2));
+    geom.setAttribute('color', new THREE.BufferAttribute(this.col.slice(0, this.vCount * 3), 3));
+    if (this.vCount <= 65535) {
+      const idx16 = new Uint16Array(this.iCount);
+      for (let k = 0; k < this.iCount; k++) idx16[k] = this.idx[k];
+      geom.setIndex(new THREE.BufferAttribute(idx16, 1));
+    } else {
+      geom.setIndex(new THREE.BufferAttribute(this.idx.slice(0, this.iCount), 1));
+    }
+    return geom;
+  }
+}
+
+const SCRATCH_OPAQUE = new MeshScratch(16384, 24576);
+const SCRATCH_GLASS = new MeshScratch(1024, 1536);
+
+// Precomputed ring coordinate lists for fast chunk streaming without nested triple-loops
+function makeRingOffsets(maxR) {
+  const list = [];
+  for (let dx = -maxR; dx <= maxR; dx++) {
+    for (let dz = -maxR; dz <= maxR; dz++) {
+      list.push([dx, dz, dx * dx + dz * dz, Math.max(Math.abs(dx), Math.abs(dz))]);
+    }
+  }
+  list.sort((a, b) => a[2] - b[2]);
+  return list;
+}
+const DATA_OFFSETS = makeRingOffsets(DATA_RADIUS);
+const RENDER_OFFSETS = makeRingOffsets(RENDER_RADIUS);
+
 function posMod(a, b) {
   return ((a % b) + b) % b;
 }
@@ -106,6 +205,25 @@ const FACES = [
   },
 ];
 
+// Optional Blender prop mesh mappings for custom blocks (used automatically when present in urbanModels)
+const CUSTOM_PROP_MODEL = {
+  furnace: 'furnace_prop',
+  workbench: 'workbench_prop',
+  chest: 'chest_prop',
+  shelf: 'shelf_prop',
+  campfire: 'campfire_prop',
+  crate: 'crate_prop',
+  dumpster: 'dumpster_prop',
+  bench: 'bench_prop',
+  lamp_post: 'lamp_post_prop',
+  streetlight: 'streetlight_prop',
+  fuel_pump: 'fuel_pump',
+};
+
+const MODEL_U = ((MODEL_ATLAS_TILE % ATLAS_TILES) + 0.5) / ATLAS_TILES;
+const MODEL_V = 1 - (Math.floor(MODEL_ATLAS_TILE / ATLAS_TILES) + 0.5) / ATLAS_TILES;
+const INV_ATLAS = 1 / ATLAS_TILES;
+
 export class VoxelWorld {
   constructor(scene, atlasTexture) {
     this.scene = scene;
@@ -136,7 +254,7 @@ export class VoxelWorld {
       map: atlasTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.44,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -164,32 +282,36 @@ export class VoxelWorld {
     const cz = Math.floor(z / CHUNK_SIZE);
     const chunk = this.chunkData.get(`${cx},${cz}`);
     if (!chunk) return y <= 5 ? BLOCK.STONE : BLOCK.AIR;
-    const lx = posMod(x, CHUNK_SIZE);
-    const lz = posMod(z, CHUNK_SIZE);
-    return chunk.blocks[this.localIdx(lx, y, lz)];
+    const lx = x - cx * CHUNK_SIZE;
+    const lz = z - cz * CHUNK_SIZE;
+    return chunk.blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx];
   }
 
   isSolid(x, y, z) {
     if (y < 0) return true;
     if (y >= this.sizeY) return false;
-    const b = this.getBlock(x, y, z);
-    return Boolean(BLOCK_INFO[b]?.solid);
+    return SOLID_LUT[this.getBlock(x, y, z)] === 1;
   }
 
   isOpaqueForAO(x, y, z) {
     if (y < 0) return true;
     if (y >= this.sizeY) return false;
-    const b = this.getBlock(x, y, z);
-    if (b === BLOCK.AIR) return false;
-    const info = BLOCK_INFO[b];
-    return Boolean(info && info.solid && !info.transparent);
+    return OPAQUE_LUT[this.getBlock(x, y, z)] === 1;
   }
 
   getTopBlockForMap(wx, wz) {
     const ix = Math.floor(wx);
     const iz = Math.floor(wz);
+    const cx = Math.floor(ix / CHUNK_SIZE);
+    const cz = Math.floor(iz / CHUNK_SIZE);
+    const chunk = this.chunkData.get(`${cx},${cz}`);
+    if (!chunk) return BLOCK.GRASS_DEAD;
+    const lx = ix - cx * CHUNK_SIZE;
+    const lz = iz - cz * CHUNK_SIZE;
+    const blocks = chunk.blocks;
+    const colBase = lz * CHUNK_SIZE + lx;
     for (let y = this.sizeY - 1; y >= 1; y--) {
-      const b = this.getBlock(ix, y, iz);
+      const b = blocks[y * 256 + colBase];
       if (b !== BLOCK.AIR) return b;
     }
     return BLOCK.GRASS_DEAD;
@@ -227,17 +349,18 @@ export class VoxelWorld {
     const chunk = this.chunkData.get(cKey);
     if (!chunk) return;
 
-    const lx = posMod(x, CHUNK_SIZE);
-    const lz = posMod(z, CHUNK_SIZE);
+    const lx = x - cx * CHUNK_SIZE;
+    const lz = z - cz * CHUNK_SIZE;
     const key = `${x},${y},${z}`;
 
-    chunk.blocks[this.localIdx(lx, y, lz)] = blockId;
+    chunk.blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx] = blockId;
+    if (blockId !== BLOCK.AIR && y > chunk.maxY) chunk.maxY = y;
     this.blockDamage.delete(key);
 
-    if (BLOCK_INFO[blockId]?.light) {
+    if (LIGHT_LUT[blockId]) {
       this.lightBlocks.set(key, { x, y, z, blockId });
       chunk.lightKeys.add(key);
-    } else {
+    } else if (chunk.lightKeys.has(key)) {
       this.lightBlocks.delete(key);
       chunk.lightKeys.delete(key);
     }
@@ -249,10 +372,10 @@ export class VoxelWorld {
 
     this.buildChunkMesh(cx, cz);
     // Rebuild adjacent chunk if edited on chunk boundary
-    if (lx === 0) this.buildChunkMesh(cx - 1, cz);
-    if (lx === CHUNK_SIZE - 1) this.buildChunkMesh(cx + 1, cz);
-    if (lz === 0) this.buildChunkMesh(cx, cz - 1);
-    if (lz === CHUNK_SIZE - 1) this.buildChunkMesh(cx, cz + 1);
+    if (lx === 0 && this.chunkMeshes.has(`${cx - 1},${cz}`)) this.buildChunkMesh(cx - 1, cz);
+    if (lx === CHUNK_SIZE - 1 && this.chunkMeshes.has(`${cx + 1},${cz}`)) this.buildChunkMesh(cx + 1, cz);
+    if (lz === 0 && this.chunkMeshes.has(`${cx},${cz - 1}`)) this.buildChunkMesh(cx, cz - 1);
+    if (lz === CHUNK_SIZE - 1 && this.chunkMeshes.has(`${cx},${cz + 1}`)) this.buildChunkMesh(cx, cz + 1);
   }
 
   chestParts(x, y, z) {
@@ -351,6 +474,40 @@ export class VoxelWorld {
     if (BLOCK_INFO[top]?.isDoor) this.setBlock(x, baseY + 1, z, BLOCK.AIR);
   }
 
+  breakWreck(x, y, z) {
+    const b = this.getBlock(x, y, z);
+    if (b >= BLOCK.WRECK_HOOD_X && b <= BLOCK.WRECK_TRUNK_X) {
+      this.setBlock(x, y, z, BLOCK.AIR);
+      const side = this.getBlock(x, y, z + 1);
+      if (side === BLOCK.WRECK_SIDE_LOW || side === BLOCK.WRECK_SIDE_HIGH) {
+        this.setBlock(x, y, z + 1, BLOCK.AIR);
+      }
+      return;
+    }
+    if (b >= BLOCK.WRECK_HOOD_Z && b <= BLOCK.WRECK_TRUNK_Z) {
+      this.setBlock(x, y, z, BLOCK.AIR);
+      const side = this.getBlock(x - 1, y, z);
+      if (side === BLOCK.WRECK_SIDE_LOW || side === BLOCK.WRECK_SIDE_HIGH) {
+        this.setBlock(x - 1, y, z, BLOCK.AIR);
+      }
+      return;
+    }
+    if (b === BLOCK.WRECK_SIDE_LOW || b === BLOCK.WRECK_SIDE_HIGH) {
+      this.setBlock(x, y, z, BLOCK.AIR);
+      const north = this.getBlock(x, y, z - 1);
+      if (north >= BLOCK.WRECK_HOOD_X && north <= BLOCK.WRECK_TRUNK_X) {
+        this.setBlock(x, y, z - 1, BLOCK.AIR);
+        return;
+      }
+      const east = this.getBlock(x + 1, y, z);
+      if (east >= BLOCK.WRECK_HOOD_Z && east <= BLOCK.WRECK_TRUNK_Z) {
+        this.setBlock(x + 1, y, z, BLOCK.AIR);
+      }
+      return;
+    }
+    this.setBlock(x, y, z, BLOCK.AIR);
+  }
+
   getSurfaceY(x, z) {
     const ix = Math.floor(x);
     const iz = Math.floor(z);
@@ -405,8 +562,9 @@ export class VoxelWorld {
       }
     }
 
-    // Synchronously generate initial area around spawn so world is immediately visible
-    this.updateAround(centerX, centerZ, 999);
+    // Fast non-blocking startup: build immediate 3x3 visible ring around spawn (~15ms),
+    // then stream outer chunks smoothly across frames with zero main-thread freeze!
+    this.updateAround(centerX, centerZ, 9, 45, 0, 0, true);
   }
 
   // Smooth infinite wasteland heightfield (blended flat onto repeating highway grid)
@@ -438,15 +596,18 @@ export class VoxelWorld {
     const lightKeys = new Set();
     const worldX0 = cx * CHUNK_SIZE;
     const worldZ0 = cz * CHUNK_SIZE;
+    const maxY = this.sizeY;
+    let highestY = 0;
 
     const setLocal = (lx, y, lz, b) => {
-      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || y < 0 || y >= this.sizeY) return;
-      const index = this.localIdx(lx, y, lz);
-      const wasLight = BLOCK_INFO[blocks[index]]?.light;
+      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || y < 0 || y >= maxY) return;
+      const index = (y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx;
+      const prev = blocks[index];
       blocks[index] = b;
-      if (!wasLight && !BLOCK_INFO[b]?.light) return;
+      if (b !== BLOCK.AIR && y > highestY) highestY = y;
+      if (!LIGHT_LUT[prev] && !LIGHT_LUT[b]) return;
       const key = `${worldX0 + lx},${y},${worldZ0 + lz}`;
-      if (BLOCK_INFO[b]?.light) {
+      if (LIGHT_LUT[b]) {
         this.lightBlocks.set(key, { x: worldX0 + lx, y, z: worldZ0 + lz, blockId: b });
         lightKeys.add(key);
       } else if (lightKeys.has(key)) {
@@ -456,8 +617,8 @@ export class VoxelWorld {
     };
 
     const getLocal = (lx, y, lz) => {
-      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || y < 0 || y >= this.sizeY) return BLOCK.AIR;
-      return blocks[this.localIdx(lx, y, lz)];
+      if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || y < 0 || y >= maxY) return BLOCK.AIR;
+      return blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx];
     };
 
     const parking = [];
@@ -474,7 +635,7 @@ export class VoxelWorld {
       this.generateLegacyChunk(cx, cz, worldX0, worldZ0, setLocal, getLocal);
     }
 
-    // 6. Reapply any saved player/zombie modifications in this chunk
+    // Reapply any saved player/zombie modifications in this chunk
     const savedMap = this.modifiedByChunk.get(cKey);
     if (savedMap) {
       for (const [key, blockId] of savedMap.entries()) {
@@ -483,7 +644,7 @@ export class VoxelWorld {
       }
     }
 
-    this.chunkData.set(cKey, { cx, cz, blocks, lightKeys, parking });
+    this.chunkData.set(cKey, { cx, cz, blocks, lightKeys, parking, maxY: highestY });
   }
 
   generateLegacyChunk(cx, cz, worldX0, worldZ0, setLocal, getLocal) {
@@ -562,14 +723,14 @@ export class VoxelWorld {
       }
     }
 
-    // 4. Proper Architectural Minecraft Buildings (level foundations, 2-block-tall doors, roofs, clean interiors!)
+    // 4. Proper Architectural Minecraft Buildings
     const isStarterRefuge = cx === -1 && cz === -1;
     const isSpawnTownCorner =
       (cx === -1 || cx === 1) && (cz === -1 || cz === 1);
     const ruinChance = isSpawnTownCorner ? 1.0 : nearHighway ? 0.44 : 0.16;
 
     if (!isHighwayX && !isHighwayZ && rand() < ruinChance) {
-      const w = isStarterRefuge ? 8 : 7 + Math.floor(rand() * 3); // 7..9
+      const w = isStarterRefuge ? 8 : 7 + Math.floor(rand() * 3);
       const d = isStarterRefuge ? 8 : 7 + Math.floor(rand() * 3);
       const bx = 3 + Math.floor(rand() * Math.max(1, CHUNK_SIZE - w - 5));
       const bz = 3 + Math.floor(rand() * Math.max(1, CHUNK_SIZE - d - 5));
@@ -580,12 +741,10 @@ export class VoxelWorld {
       const roofBlock = isBrickHouse ? BLOCK.PLANKS : BLOCK.STONE;
       const floorBlock = isBrickHouse ? BLOCK.PLANKS : BLOCK.CONCRETE;
 
-      // Match road elevation when near highway so buildings sit seamlessly flush with roads!
       const baseY = nearHighway
         ? roadY
         : this.terrainHeight(worldX0 + bx + Math.floor(w / 2), worldZ0 + bz + Math.floor(d / 2));
 
-      // Orient door facing the nearest highway!
       let doorSide = 'S';
       if (posMod(cx + 1, 6) === 0) doorSide = 'E';
       else if (posMod(cx - 1, 6) === 0) doorSide = 'W';
@@ -593,7 +752,6 @@ export class VoxelWorld {
       else if (posMod(cz - 1, 6) === 0) doorSide = 'N';
       else doorSide = ['N', 'S', 'E', 'W'][Math.floor(rand() * 4)];
 
-      // Smoothly level foundation pad (1 block margin around building)
       for (let lx = bx - 1; lx <= bx + w; lx++) {
         for (let lz = bz - 1; lz <= bz + d; lz++) {
           for (let y = 1; y <= baseY; y++) {
@@ -606,7 +764,6 @@ export class VoxelWorld {
         }
       }
 
-      // Interior Floor + Cobblestone Foundation Rim
       for (let lx = bx; lx < bx + w; lx++) {
         for (let lz = bz; lz < bz + d; lz++) {
           const isBorder = lx === bx || lx === bx + w - 1 || lz === bz || lz === bz + d - 1;
@@ -617,7 +774,6 @@ export class VoxelWorld {
       const midX = bx + Math.floor(w / 2);
       const midZ = bz + Math.floor(d / 2);
 
-      // Doorstep coordinates outside & clearance tile inside
       let doorX = midX;
       let doorZ = bz + d - 1;
       let outDX = 0;
@@ -627,13 +783,11 @@ export class VoxelWorld {
       else if (doorSide === 'W') { doorX = bx; doorZ = midZ; outDX = -1; outDZ = 0; }
       else if (doorSide === 'E') { doorX = bx + w - 1; doorZ = midZ; outDX = 1; outDZ = 0; }
 
-      // Cobblestone doorstep outside doorway (always clear & walkable!)
       setLocal(doorX + outDX, baseY, doorZ + outDZ, BLOCK.STONE);
       setLocal(doorX + outDX, baseY + 1, doorZ + outDZ, BLOCK.AIR);
       setLocal(doorX + outDX, baseY + 2, doorZ + outDZ, BLOCK.AIR);
       setLocal(doorX + outDX, baseY + 3, doorZ + outDZ, BLOCK.AIR);
 
-      // Build clean solid walls, corner pillars, framed glass windows & full 2-block-tall Oak Door!
       for (let lx = bx; lx < bx + w; lx++) {
         for (let lz = bz; lz < bz + d; lz++) {
           const isEdgeX = lx === bx || lx === bx + w - 1;
@@ -656,11 +810,10 @@ export class VoxelWorld {
             if (isDoor) {
               if (dy === 1) setLocal(lx, y, lz, BLOCK.DOOR_CLOSED);
               else if (dy === 2) setLocal(lx, y, lz, BLOCK.DOOR_TOP_CLOSED);
-              else setLocal(lx, y, lz, wallBlock); // solid lintel above door!
+              else setLocal(lx, y, lz, wallBlock);
               continue;
             }
             if (isWindow && (dy === 2 || dy === 3)) {
-              // Neat framed glass window (occasional broken upper pane for apocalypse vibe)
               if (dy === 3 && !isStarterRefuge && rand() < 0.25) continue;
               setLocal(lx, y, lz, BLOCK.GLASS);
               continue;
@@ -670,7 +823,6 @@ export class VoxelWorld {
         }
       }
 
-      // Clean Architectural Roof (with 1-block wooden eaves overhang & zero floating orphan blocks!)
       const roofY = baseY + wallH + 1;
       for (let lx = bx - 1; lx <= bx + w; lx++) {
         for (let lz = bz - 1; lz <= bz + d; lz++) {
@@ -678,7 +830,6 @@ export class VoxelWorld {
           if (isOverhang) {
             setLocal(lx, roofY, lz, roofBlock);
           } else {
-            // Solid ceiling + raised stepped roof cap in center
             setLocal(lx, roofY, lz, roofBlock);
             const isInner = lx > bx && lx < bx + w - 1 && lz > bz && lz < bz + d - 1;
             if (isInner && isBrickHouse) {
@@ -688,7 +839,6 @@ export class VoxelWorld {
         }
       }
 
-      // Interior Torch (so inside of houses is warm and readable!) + Supply Crates safely away from door!
       const inClearX = doorX - outDX;
       const inClearZ = doorZ - outDZ;
       const interiorSpots = [
@@ -707,13 +857,11 @@ export class VoxelWorld {
         const [mx, mz] = interiorSpots[crateCount];
         setLocal(mx, baseY + 1, mz, BLOCK.METAL);
       }
-      // Interior warm torch (campfires cannot be indoors!)
       setLocal(midX, baseY + 1, midZ, BLOCK.TORCH);
       if (isStarterRefuge) {
         setLocal(bx + 1, baseY + 1, midZ, BLOCK.BED);
       }
     } else if (!isHighwayX && !isHighwayZ) {
-      // 5. Wasteland Nature: Dead Trees, Boulders, Scrap Metal & Outdoor Crates
       const treeCount = 1 + Math.floor(rand() * 3);
       for (let t = 0; t < treeCount; t++) {
         const tx = 3 + Math.floor(rand() * (CHUNK_SIZE - 6));
@@ -746,7 +894,6 @@ export class VoxelWorld {
         }
       }
 
-      // Rocks / metal / occasional outdoor crate
       if (rand() < 0.65) {
         const rx = 2 + Math.floor(rand() * (CHUNK_SIZE - 4));
         const rz = 2 + Math.floor(rand() * (CHUNK_SIZE - 4));
@@ -768,56 +915,81 @@ export class VoxelWorld {
     }
   }
 
-  // Called every frame with player position: streams nearby chunks & unloads far chunks cleanly!
-  updateAround(px, pz, maxMeshesPerFrame = 2) {
+  // Time-budgeted, direction-prioritized infinite chunk streaming (eliminates frame stutters on 60–360+ Hz!)
+  updateAround(px, pz, maxMeshesPerFrame = 2, budgetMs = 2.4, dirX = 0, dirZ = 0, initialSync = false) {
     const pcx = Math.floor(px / CHUNK_SIZE);
     const pcz = Math.floor(pz / CHUNK_SIZE);
+    const t0 = performance.now();
 
-    // 1. Ensure chunk block data exists within DATA_RADIUS (fast ~0.15ms each)
-    let dataGenBudget = maxMeshesPerFrame > 10 ? 999 : 6;
-    for (let r = 0; r <= DATA_RADIUS && dataGenBudget > 0; r++) {
-      for (let dx = -r; dx <= r && dataGenBudget > 0; dx++) {
-        for (let dz = -r; dz <= r && dataGenBudget > 0; dz++) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-          const cx = pcx + dx;
-          const cz = pcz + dz;
-          const cKey = `${cx},${cz}`;
-          if (!this.chunkData.has(cKey)) {
-            this.generateChunkData(cx, cz);
-            dataGenBudget--;
-          }
-        }
-      }
+    // 1. Ensure chunk block data exists (prioritize nearest chunks first; cap by frame time budget!)
+    const dataMaxR = initialSync ? 2 : DATA_RADIUS;
+    const dataCap = initialSync ? 25 : Math.max(2, maxMeshesPerFrame * 2);
+    const dataBudget = initialSync ? budgetMs : budgetMs * 0.48;
+    let dataBuilt = 0;
+
+    for (let i = 0; i < DATA_OFFSETS.length; i++) {
+      const [dx, dz, , cheb] = DATA_OFFSETS[i];
+      if (cheb > dataMaxR) continue;
+      const cx = pcx + dx;
+      const cz = pcz + dz;
+      const cKey = `${cx},${cz}`;
+      if (this.chunkData.has(cKey)) continue;
+      this.generateChunkData(cx, cz);
+      dataBuilt++;
+      if (!initialSync && (dataBuilt >= dataCap || (performance.now() - t0) >= dataBudget)) break;
     }
 
-    // 2. Build missing chunk meshes within RENDER_RADIUS (nearest first, budgeted to prevent stutters!)
+    // 2. Build missing chunk meshes within RENDER_RADIUS (nearest & forward-looking first, strict time budget!)
+    const renderMaxR = initialSync ? 1 : RENDER_RADIUS;
     let meshBuilt = 0;
-    for (let r = 0; r <= RENDER_RADIUS && meshBuilt < maxMeshesPerFrame; r++) {
-      for (let dx = -r; dx <= r && meshBuilt < maxMeshesPerFrame; dx++) {
-        for (let dz = -r; dz <= r && meshBuilt < maxMeshesPerFrame; dz++) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-          const cx = pcx + dx;
-          const cz = pcz + dz;
-          const cKey = `${cx},${cz}`;
-          if (this.chunkMeshes.has(cKey)) continue;
-          // Only mesh once chunk & its 4 immediate neighbors have data (zero border face holes!)
-          if (
-            this.chunkData.has(cKey) &&
-            this.chunkData.has(`${cx + 1},${cz}`) &&
-            this.chunkData.has(`${cx - 1},${cz}`) &&
-            this.chunkData.has(`${cx},${cz + 1}`) &&
-            this.chunkData.has(`${cx},${cz - 1}`)
-          ) {
-            this.buildChunkMesh(cx, cz);
-            meshBuilt++;
-          }
+    const hasDir = Math.abs(dirX) + Math.abs(dirZ) > 0.1;
+
+    // Collect only missing buildable chunks (typically 0..5 during fast driving)
+    let candidates = null;
+    for (let i = 0; i < RENDER_OFFSETS.length; i++) {
+      const [dx, dz, d2, cheb] = RENDER_OFFSETS[i];
+      if (cheb > renderMaxR) continue;
+      const cx = pcx + dx;
+      const cz = pcz + dz;
+      const cKey = `${cx},${cz}`;
+      if (this.chunkMeshes.has(cKey)) continue;
+      if (
+        this.chunkData.has(cKey) &&
+        this.chunkData.has(`${cx + 1},${cz}`) &&
+        this.chunkData.has(`${cx - 1},${cz}`) &&
+        this.chunkData.has(`${cx},${cz + 1}`) &&
+        this.chunkData.has(`${cx},${cz - 1}`)
+      ) {
+        if (!hasDir || initialSync) {
+          this.buildChunkMesh(cx, cz);
+          meshBuilt++;
+          if (!initialSync && (meshBuilt >= maxMeshesPerFrame || (performance.now() - t0) >= budgetMs)) break;
+        } else {
+          if (!candidates) candidates = [];
+          const forwardDot = dx * dirX + dz * dirZ;
+          // Strongly prioritize chunks ahead of player/vehicle and immediate neighbor chunks
+          const score = d2 - forwardDot * 1.65;
+          candidates.push([score, cx, cz]);
         }
       }
     }
 
-    // 3. Unload far meshes (> RENDER_RADIUS + 1) to keep VRAM & draw calls constant
+    if (candidates) {
+      candidates.sort((a, b) => a[0] - b[0]);
+      for (let i = 0; i < candidates.length; i++) {
+        this.buildChunkMesh(candidates[i][1], candidates[i][2]);
+        meshBuilt++;
+        if (meshBuilt >= maxMeshesPerFrame || (performance.now() - t0) >= budgetMs) break;
+      }
+    }
+
+    // 3. Staggered unloading of far meshes (> RENDER_RADIUS + 1) so GPU dispose never spikes frames!
+    let unloaded = 0;
+    const unloadLimit = initialSync ? 999 : 2;
     for (const [cKey, m] of this.chunkMeshes.entries()) {
-      const [cx, cz] = cKey.split(',').map(Number);
+      const comma = cKey.indexOf(',');
+      const cx = Number(cKey.slice(0, comma));
+      const cz = Number(cKey.slice(comma + 1));
       if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > RENDER_RADIUS + 1) {
         if (m.opaqueMesh) {
           m.opaqueMesh.geometry.dispose();
@@ -828,16 +1000,19 @@ export class VoxelWorld {
           this.worldGroup.remove(m.glassMesh);
         }
         this.chunkMeshes.delete(cKey);
+        if (++unloaded >= unloadLimit) break;
       }
     }
 
     // 4. Unload very far chunk data (> UNLOAD_RADIUS) to keep RAM constant forever
+    let dataUnloaded = 0;
     for (const [cKey, data] of this.chunkData.entries()) {
       if (Math.max(Math.abs(data.cx - pcx), Math.abs(data.cz - pcz)) > UNLOAD_RADIUS) {
         for (const lk of data.lightKeys) {
           this.lightBlocks.delete(lk);
         }
         this.chunkData.delete(cKey);
+        if (!initialSync && ++dataUnloaded >= 3) break;
       }
     }
   }
@@ -845,87 +1020,214 @@ export class VoxelWorld {
   propRotation(x, y, z, block) {
     if (block === BLOCK.VINES) {
       // The mesh trails down a single face, following the nearest trunk or wall.
-      const neighbors = [[0,-1], [1,0], [0,1], [-1,0]];
-      const attached = neighbors.findIndex(([dx,dz]) => {
+      const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+      const attached = neighbors.findIndex(([dx, dz]) => {
         const support = this.getBlock(x + dx, y, z + dz);
-        return support !== BLOCK.LEAVES_DEAD && Boolean(BLOCK_INFO[support]?.solid);
+        return support !== BLOCK.LEAVES_DEAD && SOLID_LUT[support] === 1;
       });
-      return attached >= 0 ? attached : (Math.imul(x,29) ^ Math.imul(z,19)) & 3;
+      return attached >= 0 ? attached : (Math.imul(x, 29) ^ Math.imul(z, 19)) & 3;
     }
-    const score = (dx, dz) => [-1,1].reduce((value, sign) => {
+    const score = (dx, dz) => [-1, 1].reduce((value, sign) => {
       const bx = x + dx * sign, bz = z + dz * sign;
-      return value + (this.isSolid(bx,y,bz) ? 3 : 0) + (this.isSolid(bx,y+1,bz) ? 1 : 0) +
-        (this.getBlock(bx + dx * sign,y,bz + dz * sign) === BLOCK.GLASS ? 1 : 0);
+      return value + (this.isSolid(bx, y, bz) ? 3 : 0) + (this.isSolid(bx, y + 1, bz) ? 1 : 0) +
+        (this.getBlock(bx + dx * sign, y, bz + dz * sign) === BLOCK.GLASS ? 1 : 0);
     }, 0);
-    return score(1,0) >= score(0,1) ? 0 : 1;
+    return score(1, 0) >= score(0, 1) ? 0 : 1;
   }
 
   propBounds(x, y, z, block) {
-    const side = this.propRotation(x,y,z,block);
-    const flat = block === BLOCK.VINES ? [.08,.31] : [.39,.60];
-    const thickness = side >= 2 ? [1-flat[1],1-flat[0]] : flat;
+    const side = this.propRotation(x, y, z, block);
+    const flat = block === BLOCK.VINES ? [0.08, 0.31] : [0.39, 0.60];
+    const thickness = side >= 2 ? [1 - flat[1], 1 - flat[0]] : flat;
     return side % 2 === 0
-      ? [x,y,z+thickness[0],x+1,y+1,z+thickness[1]]
-      : [x+1-thickness[1],y,z,x+1-thickness[0],y+1,z+1];
+      ? [x, y, z + thickness[0], x + 1, y + 1, z + thickness[1]]
+      : [x + 1 - thickness[1], y, z, x + 1 - thickness[0], y + 1, z + 1];
   }
 
-  pushModel(buffer, {p,n,c,i:indices}, x, y, z, side = 0, tint = 1) {
-    const u = ((MODEL_ATLAS_TILE % ATLAS_TILES) + .5) / ATLAS_TILES;
-    const v = 1 - (Math.floor(MODEL_ATLAS_TILE / ATLAS_TILES) + .5) / ATLAS_TILES;
-    const start = buffer.positions.length / 3;
-    for (let i = 0; i < p.length; i += 3) {
-      const px = p[i], pz = p[i+2], nx = n[i], nz = n[i+2];
-      const localX = side === 0 ? px : side === 1 ? 1-pz : side === 2 ? 1-px : pz;
-      const localZ = side === 0 ? pz : side === 1 ? px : side === 2 ? 1-pz : 1-px;
-      buffer.positions.push(x+localX,y+p[i+1],z+localZ);
-      buffer.normals.push(side === 0 ? nx : side === 1 ? -nz : side === 2 ? -nx : nz,
-        n[i+1], side === 0 ? nz : side === 1 ? nx : side === 2 ? -nz : -nx);
-      buffer.colors.push(c[i]*tint,c[i+1]*tint,c[i+2]*tint);
-      buffer.uvs.push(u,v);
+  pushModel(buf, { p, n, c, i: indices }, x, y, z, side = 0, tint = 1) {
+    const vertCount = p.length / 3;
+    const idxCount = indices.length;
+    buf.ensureVerts(vertCount);
+    buf.ensureIndices(idxCount);
+
+    const start = buf.vCount;
+    const pos = buf.pos;
+    const nrm = buf.nrm;
+    const col = buf.col;
+    const uv = buf.uv;
+    let pOff = start * 3;
+    let uOff = start * 2;
+
+    if (side === 0) {
+      for (let i = 0; i < p.length; i += 3) {
+        pos[pOff] = x + p[i];
+        pos[pOff + 1] = y + p[i + 1];
+        pos[pOff + 2] = z + p[i + 2];
+        nrm[pOff] = n[i];
+        nrm[pOff + 1] = n[i + 1];
+        nrm[pOff + 2] = n[i + 2];
+        col[pOff] = c[i] * tint;
+        col[pOff + 1] = c[i + 1] * tint;
+        col[pOff + 2] = c[i + 2] * tint;
+        uv[uOff] = MODEL_U;
+        uv[uOff + 1] = MODEL_V;
+        pOff += 3;
+        uOff += 2;
+      }
+    } else if (side === 1) {
+      for (let i = 0; i < p.length; i += 3) {
+        pos[pOff] = x + 1 - p[i + 2];
+        pos[pOff + 1] = y + p[i + 1];
+        pos[pOff + 2] = z + p[i];
+        nrm[pOff] = -n[i + 2];
+        nrm[pOff + 1] = n[i + 1];
+        nrm[pOff + 2] = n[i];
+        col[pOff] = c[i] * tint;
+        col[pOff + 1] = c[i + 1] * tint;
+        col[pOff + 2] = c[i + 2] * tint;
+        uv[uOff] = MODEL_U;
+        uv[uOff + 1] = MODEL_V;
+        pOff += 3;
+        uOff += 2;
+      }
+    } else if (side === 2) {
+      for (let i = 0; i < p.length; i += 3) {
+        pos[pOff] = x + 1 - p[i];
+        pos[pOff + 1] = y + p[i + 1];
+        pos[pOff + 2] = z + 1 - p[i + 2];
+        nrm[pOff] = -n[i];
+        nrm[pOff + 1] = n[i + 1];
+        nrm[pOff + 2] = -n[i + 2];
+        col[pOff] = c[i] * tint;
+        col[pOff + 1] = c[i + 1] * tint;
+        col[pOff + 2] = c[i + 2] * tint;
+        uv[uOff] = MODEL_U;
+        uv[uOff + 1] = MODEL_V;
+        pOff += 3;
+        uOff += 2;
+      }
+    } else {
+      for (let i = 0; i < p.length; i += 3) {
+        pos[pOff] = x + p[i + 2];
+        pos[pOff + 1] = y + p[i + 1];
+        pos[pOff + 2] = z + 1 - p[i];
+        nrm[pOff] = n[i + 2];
+        nrm[pOff + 1] = n[i + 1];
+        nrm[pOff + 2] = -n[i];
+        col[pOff] = c[i] * tint;
+        col[pOff + 1] = c[i + 1] * tint;
+        col[pOff + 2] = c[i + 2] * tint;
+        uv[uOff] = MODEL_U;
+        uv[uOff + 1] = MODEL_V;
+        pOff += 3;
+        uOff += 2;
+      }
     }
-    for (const index of indices) buffer.indices.push(start+index);
+
+    const idx = buf.idx;
+    let iOff = buf.iCount;
+    for (let k = 0; k < idxCount; k++) idx[iOff + k] = start + indices[k];
+    buf.vCount += vertCount;
+    buf.iCount += idxCount;
   }
 
-  pushWindowPane(buffer, x, y, z, side) {
-    const base = buffer.positions.length / 3;
-    const u = ((MODEL_ATLAS_TILE % ATLAS_TILES) + .5) / ATLAS_TILES;
-    const v = 1 - (Math.floor(MODEL_ATLAS_TILE / ATLAS_TILES) + .5) / ATLAS_TILES;
-    for (const [h, height] of [[.07,.07],[.93,.07],[.93,.93],[.07,.93]]) {
-      buffer.positions.push(x+(side ? .5 : h), y+height, z+(side ? h : .5));
-      buffer.normals.push(side ? -1 : 0, 0, side ? 0 : 1);
-      buffer.colors.push(.39,.58,.65);
-      buffer.uvs.push(u,v);
+  pushWindowPane(buf, x, y, z, side) {
+    buf.ensureVerts(4);
+    buf.ensureIndices(6);
+    const base = buf.vCount;
+    let pOff = base * 3;
+    let uOff = base * 2;
+    const pos = buf.pos;
+    const nrm = buf.nrm;
+    const col = buf.col;
+    const uv = buf.uv;
+    const nx = side ? -1 : 0;
+    const nz = side ? 0 : 1;
+    const coords = [[0.07, 0.07], [0.93, 0.07], [0.93, 0.93], [0.07, 0.93]];
+    for (let k = 0; k < 4; k++) {
+      const h = coords[k][0];
+      const ht = coords[k][1];
+      pos[pOff] = x + (side ? 0.5 : h);
+      pos[pOff + 1] = y + ht;
+      pos[pOff + 2] = z + (side ? h : 0.5);
+      nrm[pOff] = nx;
+      nrm[pOff + 1] = 0;
+      nrm[pOff + 2] = nz;
+      col[pOff] = 0.39;
+      col[pOff + 1] = 0.58;
+      col[pOff + 2] = 0.65;
+      uv[uOff] = MODEL_U;
+      uv[uOff + 1] = MODEL_V;
+      pOff += 3;
+      uOff += 2;
     }
-    buffer.indices.push(base,base+1,base+2,base,base+2,base+3);
+    const idx = buf.idx;
+    const iOff = buf.iCount;
+    idx[iOff] = base; idx[iOff + 1] = base + 1; idx[iOff + 2] = base + 2;
+    idx[iOff + 3] = base; idx[iOff + 4] = base + 2; idx[iOff + 5] = base + 3;
+    buf.vCount += 4;
+    buf.iCount += 6;
   }
 
   pushBox(buf, x0, y0, z0, x1, y1, z1, tileIdx, shadeScale = 1.0) {
-    const u0 = (tileIdx % ATLAS_TILES) / ATLAS_TILES + 0.0005;
-    const v1 = 1 - Math.floor(tileIdx / ATLAS_TILES) / ATLAS_TILES - 0.0005;
-    const u1 = u0 + 1 / ATLAS_TILES - 0.001;
-    const v0 = v1 - 1 / ATLAS_TILES + 0.001;
+    buf.ensureVerts(24);
+    buf.ensureIndices(36);
+    const u0 = (tileIdx % ATLAS_TILES) * INV_ATLAS + 0.0005;
+    const v1 = 1 - Math.floor(tileIdx / ATLAS_TILES) * INV_ATLAS - 0.0005;
+    const u1 = u0 + INV_ATLAS - 0.001;
+    const v0 = v1 - INV_ATLAS + 0.001;
 
-    const faces = [
-      { n: [0, 1, 0], s: 1.0, pts: [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]] },
-      { n: [0, -1, 0], s: 0.55, pts: [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]] },
-      { n: [1, 0, 0], s: 0.78, pts: [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]] },
-      { n: [-1, 0, 0], s: 0.78, pts: [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]] },
-      { n: [0, 0, 1], s: 0.88, pts: [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]] },
-      { n: [0, 0, -1], s: 0.88, pts: [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]] },
-    ];
+    const pos = buf.pos;
+    const nrm = buf.nrm;
+    const col = buf.col;
+    const uv = buf.uv;
+    const idx = buf.idx;
 
-    for (const f of faces) {
-      const base = buf.positions.length / 3;
-      const sh = f.s * shadeScale;
-      const uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-      for (let i = 0; i < 4; i++) {
-        buf.positions.push(f.pts[i][0], f.pts[i][1], f.pts[i][2]);
-        buf.normals.push(f.n[0], f.n[1], f.n[2]);
-        buf.uvs.push(uvs[i][0], uvs[i][1]);
-        buf.colors.push(sh, sh, sh);
-      }
-      buf.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    }
+    let base = buf.vCount;
+    let pOff = base * 3;
+    let uOff = base * 2;
+    let iOff = buf.iCount;
+
+    const emitFace = (nx, ny, nz, s, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz) => {
+      const sh = s * shadeScale;
+      pos[pOff] = ax; pos[pOff + 1] = ay; pos[pOff + 2] = az;
+      nrm[pOff] = nx; nrm[pOff + 1] = ny; nrm[pOff + 2] = nz;
+      col[pOff] = sh; col[pOff + 1] = sh; col[pOff + 2] = sh;
+      uv[uOff] = u0; uv[uOff + 1] = v0;
+
+      pos[pOff + 3] = bx; pos[pOff + 4] = by; pos[pOff + 5] = bz;
+      nrm[pOff + 3] = nx; nrm[pOff + 4] = ny; nrm[pOff + 5] = nz;
+      col[pOff + 3] = sh; col[pOff + 4] = sh; col[pOff + 5] = sh;
+      uv[uOff + 2] = u1; uv[uOff + 3] = v0;
+
+      pos[pOff + 6] = cx; pos[pOff + 7] = cy; pos[pOff + 8] = cz;
+      nrm[pOff + 6] = nx; nrm[pOff + 7] = ny; nrm[pOff + 8] = nz;
+      col[pOff + 6] = sh; col[pOff + 7] = sh; col[pOff + 8] = sh;
+      uv[uOff + 4] = u1; uv[uOff + 5] = v1;
+
+      pos[pOff + 9] = dx; pos[pOff + 10] = dy; pos[pOff + 11] = dz;
+      nrm[pOff + 9] = nx; nrm[pOff + 10] = ny; nrm[pOff + 11] = nz;
+      col[pOff + 9] = sh; col[pOff + 10] = sh; col[pOff + 11] = sh;
+      uv[uOff + 6] = u0; uv[uOff + 7] = v1;
+
+      idx[iOff] = base; idx[iOff + 1] = base + 1; idx[iOff + 2] = base + 2;
+      idx[iOff + 3] = base; idx[iOff + 4] = base + 2; idx[iOff + 5] = base + 3;
+
+      base += 4;
+      pOff += 12;
+      uOff += 8;
+      iOff += 6;
+    };
+
+    emitFace(0, 1, 0, 1.0, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0);
+    emitFace(0, -1, 0, 0.55, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
+    emitFace(1, 0, 0, 0.78, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1);
+    emitFace(-1, 0, 0, 0.78, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0);
+    emitFace(0, 0, 1, 0.88, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
+    emitFace(0, 0, -1, 0.88, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0);
+
+    buf.vCount = base;
+    buf.iCount = iOff;
   }
 
   buildChunkMesh(cx, cz) {
@@ -945,31 +1247,97 @@ export class VoxelWorld {
       }
     }
 
-    const opaque = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
-    const glass = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
+    // Pre-fetch 3x3 neighbor block arrays once so inner loop has ZERO string allocations or Map lookups!
+    const nbGrid = [
+      this.chunkData.get(`${cx - 1},${cz - 1}`)?.blocks || null,
+      this.chunkData.get(`${cx},${cz - 1}`)?.blocks || null,
+      this.chunkData.get(`${cx + 1},${cz - 1}`)?.blocks || null,
+      this.chunkData.get(`${cx - 1},${cz}`)?.blocks || null,
+      chunk.blocks,
+      this.chunkData.get(`${cx + 1},${cz}`)?.blocks || null,
+      this.chunkData.get(`${cx - 1},${cz + 1}`)?.blocks || null,
+      this.chunkData.get(`${cx},${cz + 1}`)?.blocks || null,
+      this.chunkData.get(`${cx + 1},${cz + 1}`)?.blocks || null,
+    ];
+    const maxY = this.sizeY;
+    const fastBlock = (lx, y, lz) => {
+      if (y < 0) return BLOCK.BEDROCK;
+      if (y >= maxY) return BLOCK.AIR;
+      const gx = lx < 0 ? 0 : lx >= 16 ? 2 : 1;
+      const gz = lz < 0 ? 0 : lz >= 16 ? 2 : 1;
+      const arr = nbGrid[gz * 3 + gx];
+      if (!arr) return y <= 5 ? BLOCK.STONE : BLOCK.AIR;
+      return arr[(y << 8) | ((lz & 15) << 4) | (lx & 15)];
+    };
+    const fastOpaque = (lx, y, lz) => {
+      if (y < 0) return 1;
+      if (y >= maxY) return 0;
+      const gx = lx < 0 ? 0 : lx >= 16 ? 2 : 1;
+      const gz = lz < 0 ? 0 : lz >= 16 ? 2 : 1;
+      const arr = nbGrid[gz * 3 + gx];
+      if (!arr) return y <= 5 ? 1 : 0;
+      return OPAQUE_LUT[arr[(y << 8) | ((lz & 15) << 4) | (lx & 15)]];
+    };
+    const fastPropRotation = (lx, y, lz, wx, wz, block) => {
+      if (block === BLOCK.VINES) {
+        let s = fastBlock(lx, y, lz - 1);
+        if (s !== BLOCK.LEAVES_DEAD && SOLID_LUT[s]) return 0;
+        s = fastBlock(lx + 1, y, lz);
+        if (s !== BLOCK.LEAVES_DEAD && SOLID_LUT[s]) return 1;
+        s = fastBlock(lx, y, lz + 1);
+        if (s !== BLOCK.LEAVES_DEAD && SOLID_LUT[s]) return 2;
+        s = fastBlock(lx - 1, y, lz);
+        if (s !== BLOCK.LEAVES_DEAD && SOLID_LUT[s]) return 3;
+        return (Math.imul(wx, 29) ^ Math.imul(wz, 19)) & 3;
+      }
+      let sx = 0;
+      if (SOLID_LUT[fastBlock(lx - 1, y, lz)]) sx += 3;
+      if (SOLID_LUT[fastBlock(lx - 1, y + 1, lz)]) sx += 1;
+      if (fastBlock(lx - 2, y, lz) === BLOCK.GLASS) sx += 1;
+      if (SOLID_LUT[fastBlock(lx + 1, y, lz)]) sx += 3;
+      if (SOLID_LUT[fastBlock(lx + 1, y + 1, lz)]) sx += 1;
+      if (fastBlock(lx + 2, y, lz) === BLOCK.GLASS) sx += 1;
+
+      let sz = 0;
+      if (SOLID_LUT[fastBlock(lx, y, lz - 1)]) sz += 3;
+      if (SOLID_LUT[fastBlock(lx, y + 1, lz - 1)]) sz += 1;
+      if (fastBlock(lx, y, lz - 2) === BLOCK.GLASS) sz += 1;
+      if (SOLID_LUT[fastBlock(lx, y, lz + 1)]) sz += 3;
+      if (SOLID_LUT[fastBlock(lx, y + 1, lz + 1)]) sz += 1;
+      if (fastBlock(lx, y, lz + 2) === BLOCK.GLASS) sz += 1;
+      return sx >= sz ? 0 : 1;
+    };
+
+    const opaque = SCRATCH_OPAQUE;
+    const glass = SCRATCH_GLASS;
+    opaque.reset();
+    glass.reset();
 
     const worldX0 = cx * CHUNK_SIZE;
     const worldZ0 = cz * CHUNK_SIZE;
     const blocks = chunk.blocks;
+    const scanMaxY = Math.min(maxY, (chunk.maxY ?? (maxY - 1)) + 1);
 
-    for (let y = 0; y < this.sizeY; y++) {
+    for (let y = 0; y < scanMaxY; y++) {
+      const yBase = y << 8;
       for (let lz = 0; lz < CHUNK_SIZE; lz++) {
         const z = worldZ0 + lz;
+        const yzBase = yBase | (lz << 4);
         for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-          const b = blocks[this.localIdx(lx, y, lz)];
+          const b = blocks[yzBase | lx];
           if (b === BLOCK.AIR) continue;
           const info = BLOCK_INFO[b];
           if (!info) continue;
           const x = worldX0 + lx;
 
           if (b === BLOCK.GLASS) {
-            const side = this.propRotation(x,y,z,b);
-            this.pushModel(opaque, urbanModels.window, x,y,z,side);
-            this.pushWindowPane(glass,x,y,z,side);
+            const side = fastPropRotation(lx, y, lz, x, z, b);
+            this.pushModel(opaque, urbanModels.window, x, y, z, side);
+            this.pushWindowPane(glass, x, y, z, side);
             continue;
           }
           if (b === BLOCK.VINES) {
-            this.pushModel(opaque, urbanModels.vine,x,y,z,this.propRotation(x,y,z,b));
+            this.pushModel(opaque, urbanModels.vine, x, y, z, fastPropRotation(lx, y, lz, x, z, b));
             continue;
           }
           if (b >= BLOCK.WRECK_HOOD_X && b <= BLOCK.WRECK_TRUNK_Z) {
@@ -978,103 +1346,150 @@ export class VoxelWorld {
             const part = variant % 3;
             const centerX = x + (rotation ? 0 : 1 - part);
             const centerZ = z + (rotation ? 1 - part : 0);
-            const tint = .86 + ((Math.imul(centerX,13) ^ Math.imul(centerZ,31)) & 3) * .08;
-            this.pushModel(opaque,urbanModels['wreck_' + WRECK_PARTS[part]],x,y,z,rotation,tint);
+            const tint = 0.86 + ((Math.imul(centerX, 13) ^ Math.imul(centerZ, 31)) & 3) * 0.08;
+            this.pushModel(opaque, urbanModels['wreck_' + WRECK_PARTS[part]], x, y, z, rotation, tint);
+            continue;
+          }
+          if (info.wreckCollider) {
+            // Side-lane solid collision proxy for full-scale 2-wide realistic wrecked cars (mesh drawn by main strip)
+            continue;
+          }
+
+          // Upgraded Blender 3D models for survival stations & urban props when present
+          const propModelName = info.customMesh ? CUSTOM_PROP_MODEL[info.customMesh] : null;
+          if (propModelName && urbanModels[propModelName]) {
+            const rot = info.customMesh === 'furnace' || info.customMesh === 'workbench' || info.customMesh === 'chest' || info.customMesh === 'shelf'
+              ? ((Math.imul(x, 7) ^ Math.imul(z, 13)) & 0) // canonical orientation facing player-accessible front
+              : 0;
+            this.pushModel(opaque, urbanModels[propModelName], x, y, z, rot);
+            continue;
+          }
+          if (info.customMesh && info.customMesh.startsWith('bed_') && urbanModels.bed_head_prop && urbanModels.bed_foot_prop) {
+            const isHead = info.customMesh.startsWith('bed_head');
+            const alongX = info.customMesh.endsWith('_x');
+            this.pushModel(opaque, isHead ? urbanModels.bed_head_prop : urbanModels.bed_foot_prop, x, y, z, alongX ? 3 : 0);
             continue;
           }
 
           let parts = BLOCK_MODELS[info.customMesh];
           if (info.isDoor) {
+            const leftB = fastBlock(lx - 1, y, lz);
+            const rightB = fastBlock(lx + 1, y, lz);
             const wallAlongX =
-              (this.isSolid(x - 1, y, z) && !BLOCK_INFO[this.getBlock(x - 1, y, z)]?.isDoor) ||
-              (this.isSolid(x + 1, y, z) && !BLOCK_INFO[this.getBlock(x + 1, y, z)]?.isDoor);
+              (SOLID_LUT[leftB] === 1 && !BLOCK_INFO[leftB]?.isDoor) ||
+              (SOLID_LUT[rightB] === 1 && !BLOCK_INFO[rightB]?.isDoor);
             parts = doorModel(info.doorHalf === 'top', !info.solid, wallAlongX);
           }
           if (parts) {
-            for (const [x0, y0, z0, x1, y1, z1, tile, shade] of parts) {
-              this.pushBox(opaque, x + x0, y + y0, z + z0, x + x1, y + y1, z + z1, tile, shade);
+            for (let pi = 0; pi < parts.length; pi++) {
+              const p = parts[pi];
+              this.pushBox(opaque, x + p[0], y + p[1], z + p[2], x + p[3], y + p[4], z + p[5], p[6], p[7]);
             }
             continue;
           }
 
-          const target = opaque;
           const tone = 0.96 + ((Math.imul(x, 37) ^ Math.imul(y, 59) ^ Math.imul(z, 73)) & 7) * 0.01;
+          const tileDef = info.tile;
+          const isDarkGlass = b === BLOCK.GLASS_DARK;
+          const targetBuf = isDarkGlass ? glass : opaque;
 
-          for (const face of FACES) {
-            const nx = x + face.dir[0];
-            const ny = y + face.dir[1];
-            const nz = z + face.dir[2];
-            const nb = this.getBlock(nx, ny, nz);
-            const nInfo = BLOCK_INFO[nb];
-
-            if (nb !== BLOCK.AIR && nInfo && !nInfo.transparent) continue;
-
-            const tileIdx = info.tile[face.name] ?? info.tile.all ?? 0;
-            const u0 = (tileIdx % ATLAS_TILES) / ATLAS_TILES + 0.0005;
-            const vTop = 1 - Math.floor(tileIdx / ATLAS_TILES) / ATLAS_TILES - 0.0005;
-            const u1 = u0 + 1 / ATLAS_TILES - 0.001;
-            const vBot = vTop - 1 / ATLAS_TILES + 0.001;
-
-            const base = target.positions.length / 3;
-            const aos = [1, 1, 1, 1];
+          for (let fi = 0; fi < 6; fi++) {
+            const face = FACES[fi];
             const fdx = face.dir[0];
             const fdy = face.dir[1];
             const fdz = face.dir[2];
+            const nlx = lx + fdx;
+            const nly = y + fdy;
+            const nlz = lz + fdz;
+            const nb = fastBlock(nlx, nly, nlz);
 
+            if (isDarkGlass && nb === BLOCK.GLASS_DARK) continue;
+            if (nb !== BLOCK.AIR && !TRANSPARENT_LUT[nb]) continue;
+
+            const tileIdx = tileDef[face.name] ?? tileDef.all ?? 0;
+            const u0 = (tileIdx % ATLAS_TILES) * INV_ATLAS + 0.0005;
+            const vTop = 1 - Math.floor(tileIdx / ATLAS_TILES) * INV_ATLAS - 0.0005;
+            const u1 = u0 + INV_ATLAS - 0.001;
+            const vBot = vTop - INV_ATLAS + 0.001;
+
+            targetBuf.ensureVerts(4);
+            targetBuf.ensureIndices(6);
+            const base = targetBuf.vCount;
+            let pOff = base * 3;
+            let uOff = base * 2;
+            const pos = targetBuf.pos;
+            const nrm = targetBuf.nrm;
+            const col = targetBuf.col;
+            const uv = targetBuf.uv;
+            const corners = face.corners;
+            const baseShade = face.shade * tone;
+
+            let ao0 = 1, ao1 = 1, ao2 = 1, ao3 = 1;
             for (let ci = 0; ci < 4; ci++) {
-              const c = face.corners[ci];
-              target.positions.push(x + c[0], y + c[1], z + c[2]);
-              target.normals.push(fdx, fdy, fdz);
-              target.uvs.push(c[3] ? u1 : u0, c[4] ? vBot : vTop);
+              const c = corners[ci];
+              pos[pOff] = x + c[0];
+              pos[pOff + 1] = y + c[1];
+              pos[pOff + 2] = z + c[2];
+              nrm[pOff] = fdx;
+              nrm[pOff + 1] = fdy;
+              nrm[pOff + 2] = fdz;
+              uv[uOff] = c[3] ? u1 : u0;
+              uv[uOff + 1] = c[4] ? vBot : vTop;
 
-              // Minecraft-style per-vertex smooth Ambient Occlusion (0 FPS cost!)
-              let ao = 1.0;
-              {
+              // Fast zero-allocation Minecraft per-vertex Ambient Occlusion
+              let ao = 1;
+              if (!isDarkGlass) {
                 const sx = c[0] ? 1 : -1;
                 const sy = c[1] ? 1 : -1;
                 const sz = c[2] ? 1 : -1;
-                let s1 = 0;
-                let s2 = 0;
-                let cr = 0;
+                let s1, s2, cr;
                 if (fdy !== 0) {
-                  s1 = this.isOpaqueForAO(nx + sx, ny, nz) ? 1 : 0;
-                  s2 = this.isOpaqueForAO(nx, ny, nz + sz) ? 1 : 0;
-                  cr = this.isOpaqueForAO(nx + sx, ny, nz + sz) ? 1 : 0;
+                  s1 = fastOpaque(nlx + sx, nly, nlz);
+                  s2 = fastOpaque(nlx, nly, nlz + sz);
+                  cr = fastOpaque(nlx + sx, nly, nlz + sz);
                 } else if (fdx !== 0) {
-                  s1 = this.isOpaqueForAO(nx, ny + sy, nz) ? 1 : 0;
-                  s2 = this.isOpaqueForAO(nx, ny, nz + sz) ? 1 : 0;
-                  cr = this.isOpaqueForAO(nx, ny + sy, nz + sz) ? 1 : 0;
+                  s1 = fastOpaque(nlx, nly + sy, nlz);
+                  s2 = fastOpaque(nlx, nly, nlz + sz);
+                  cr = fastOpaque(nlx, nly + sy, nlz + sz);
                 } else {
-                  s1 = this.isOpaqueForAO(nx + sx, ny, nz) ? 1 : 0;
-                  s2 = this.isOpaqueForAO(nx, ny + sy, nz) ? 1 : 0;
-                  cr = this.isOpaqueForAO(nx + sx, ny + sy, nz) ? 1 : 0;
+                  s1 = fastOpaque(nlx + sx, nly, nlz);
+                  s2 = fastOpaque(nlx, nly + sy, nlz);
+                  cr = fastOpaque(nlx + sx, nly + sy, nlz);
                 }
                 ao = (s1 && s2) ? 0.56 : 1.0 - (s1 + s2 + cr) * 0.145;
               }
-              aos[ci] = ao;
-              const sh = face.shade * ao * tone;
-              target.colors.push(sh, sh, sh);
+              if (ci === 0) ao0 = ao;
+              else if (ci === 1) ao1 = ao;
+              else if (ci === 2) ao2 = ao;
+              else ao3 = ao;
+
+              const sh = baseShade * ao;
+              col[pOff] = sh;
+              col[pOff + 1] = sh;
+              col[pOff + 2] = sh;
+              pOff += 3;
+              uOff += 2;
             }
 
-            // Flip quad diagonal to eliminate AO interpolation artifacts
-            if (aos[0] + aos[2] > aos[1] + aos[3]) {
-              target.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+            const idx = targetBuf.idx;
+            const iOff = targetBuf.iCount;
+            if (ao0 + ao2 > ao1 + ao3) {
+              idx[iOff] = base; idx[iOff + 1] = base + 1; idx[iOff + 2] = base + 2;
+              idx[iOff + 3] = base; idx[iOff + 4] = base + 2; idx[iOff + 5] = base + 3;
             } else {
-              target.indices.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
+              idx[iOff] = base + 1; idx[iOff + 1] = base + 2; idx[iOff + 2] = base + 3;
+              idx[iOff + 3] = base + 1; idx[iOff + 4] = base + 3; idx[iOff + 5] = base;
             }
+            targetBuf.vCount += 4;
+            targetBuf.iCount += 6;
           }
         }
       }
     }
 
     const makeMesh = (buf, mat, castShadow) => {
-      if (buf.positions.length === 0) return null;
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3));
-      geom.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3));
-      geom.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uvs, 2));
-      geom.setAttribute('color', new THREE.Float32BufferAttribute(buf.colors, 3));
-      geom.setIndex(buf.indices);
+      const geom = buf.toGeometry();
+      if (!geom) return null;
       const mesh = new THREE.Mesh(geom, mat);
       mesh.castShadow = castShadow;
       mesh.receiveShadow = true;
@@ -1110,20 +1525,20 @@ export class VoxelWorld {
 
     const probe = (x, y, z, normalAxis, distance) => {
       const blockId = this.getBlock(x, y, z);
-      if (blockId === BLOCK.AIR || (solidOnly && !BLOCK_INFO[blockId]?.solid)) return null;
+      if (blockId === BLOCK.AIR || (solidOnly && !SOLID_LUT[blockId])) return null;
       if (skipFoliage && (blockId === BLOCK.JUNGLE_BUSH || blockId === BLOCK.VINES)) return null;
       if (!solidOnly && (blockId === BLOCK.VINES || blockId === BLOCK.GLASS)) {
-        const bounds = this.propBounds(x,y,z,blockId);
+        const bounds = this.propBounds(x, y, z, blockId);
         let entry = distance, exit = maxDist;
         for (let axis = 0; axis < 3; axis++) {
           if (step[axis] === 0) {
-            if (point[axis] < bounds[axis] || point[axis] > bounds[axis+3]) return null;
+            if (point[axis] < bounds[axis] || point[axis] > bounds[axis + 3]) return null;
             continue;
           }
-          const a = (bounds[axis]-point[axis])/vector[axis];
-          const b = (bounds[axis+3]-point[axis])/vector[axis];
-          const near = Math.min(a,b);
-          exit = Math.min(exit,Math.max(a,b));
+          const a = (bounds[axis] - point[axis]) / vector[axis];
+          const b = (bounds[axis + 3] - point[axis]) / vector[axis];
+          const near = Math.min(a, b);
+          exit = Math.min(exit, Math.max(a, b));
           if (near > entry) { entry = near; normalAxis = axis; }
           if (entry > exit + epsilon) return null;
         }
@@ -1150,7 +1565,6 @@ export class VoxelWorld {
       for (let axis = 0; axis < 3; axis++) {
         if (next[axis] - distance <= epsilon) crossing |= 1 << axis;
       }
-      // At an edge or corner, check every touched cell before stepping diagonally.
       if ((crossing & (crossing - 1)) !== 0) {
         for (const mask of [1, 2, 4, 3, 5, 6]) {
           if ((mask & crossing) !== mask || mask === crossing) continue;

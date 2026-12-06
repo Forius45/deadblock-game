@@ -424,9 +424,9 @@ export class VehicleFleet {
     const before = car.yaw;
     car.lastCrashImpact = 0;
 
-    // Smooth steering wheel response (Project Zomboid style)
+    // Smooth steering wheel response (frame-rate independent for 60Hz–360Hz+ monitors)
     const steerRate = steer ? 7.5 : 9.0;
-    car.steerAngle += (steer - car.steerAngle) * Math.min(1, dt * steerRate);
+    car.steerAngle += (steer - car.steerAngle) * (1 - Math.exp(-dt * steerRate));
     if (Math.abs(car.steerAngle) < 0.01 && !steer) car.steerAngle = 0;
 
     // Auto-start engine when pressing throttle if car has fuel & working engine

@@ -285,10 +285,11 @@ export class DropManager {
           d.onGround = false;
         }
       } else {
-        // Gravity & block collision physics with wall margin
+        // Gravity & block collision physics with wall margin (frame-rate independent)
         d.vel.y -= 16 * dt;
-        d.vel.x *= Math.max(0, 1 - dt * 4.8);
-        d.vel.z *= Math.max(0, 1 - dt * 4.8);
+        const dropDrag = Math.exp(-dt * 4.8);
+        d.vel.x *= dropDrag;
+        d.vel.z *= dropDrag;
 
         const nx = d.pos.x + d.vel.x * dt;
         const probeX = nx + Math.sign(d.vel.x) * DROP_MARGIN;

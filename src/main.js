@@ -38,6 +38,7 @@ import {
   ZomboidState,
 } from './zomboid.js';
 import { CHEST_SIZE, HOTBAR_SIZE, INVENTORY_SIZE, Inventory } from './inventory.js';
+import { FURNACE_RECIPES, FurnaceManager, findFurnaceRecipe, getFuelBurnTime } from './stations.js';
 import { sound } from './audio.js';
 import {
   hasSaveGame,
@@ -57,6 +58,7 @@ const el = {
   hudCoords: document.getElementById('hud-coords'),
   hudKills: document.getElementById('hud-kills'),
   hudFlashlight: document.getElementById('hud-flashlight'),
+  hudFps: document.getElementById('hud-fps'),
   pzMoodles: document.getElementById('pz-moodles'),
   minimapBox: document.getElementById('minimap-box'),
   minimapCanvas: document.getElementById('minimap-canvas'),
@@ -99,8 +101,29 @@ const el = {
   menuCharCreate: document.getElementById('menu-charcreate'),
   menuInventory: document.getElementById('menu-inventory'),
   menuChest: document.getElementById('menu-chest'),
+  menuFurnace: document.getElementById('menu-furnace'),
+  menuWorkbench: document.getElementById('menu-workbench'),
   menuGameover: document.getElementById('menu-gameover'),
   menuExit: document.getElementById('menu-exit'),
+  furnaceSlotInput: document.getElementById('furnace-slot-input'),
+  furnaceSlotFuel: document.getElementById('furnace-slot-fuel'),
+  furnaceSlotOutput: document.getElementById('furnace-slot-output'),
+  furnaceFlameFill: document.getElementById('furnace-flame-fill'),
+  furnaceBurnText: document.getElementById('furnace-burn-text'),
+  furnaceProgressFill: document.getElementById('furnace-progress-fill'),
+  furnaceRecipeLabel: document.getElementById('furnace-recipe-label'),
+  furnaceRecipesStrip: document.getElementById('furnace-recipes-strip'),
+  furnacePlayerGrid: document.getElementById('furnace-player-grid'),
+  btnCloseFurnace: document.getElementById('btn-close-furnace'),
+  btnFurnaceTakeAll: document.getElementById('btn-furnace-take-all'),
+  furnaceModeAuto: document.getElementById('furnace-mode-auto'),
+  furnaceModeInput: document.getElementById('furnace-mode-input'),
+  furnaceModeFuel: document.getElementById('furnace-mode-fuel'),
+  wbCategories: document.getElementById('wb-categories'),
+  wbRecipeList: document.getElementById('wb-recipe-list'),
+  wbDetail: document.getElementById('wb-detail'),
+  wbPlayerGrid: document.getElementById('wb-player-grid'),
+  btnCloseWorkbench: document.getElementById('btn-close-workbench'),
   chestGrid: document.getElementById('chest-grid'),
   chestPlayerGrid: document.getElementById('chest-player-grid'),
   btnCloseChest: document.getElementById('btn-close-chest'),
@@ -147,6 +170,8 @@ const el = {
   valSensitivity: document.getElementById('val-sensitivity'),
   optVolume: document.getElementById('opt-volume'),
   valVolume: document.getElementById('val-volume'),
+  optFpsLimit: document.getElementById('opt-fps-limit'),
+  optShowFps: document.getElementById('opt-show-fps'),
 
   invGridBackpack: document.getElementById('inv-grid-backpack'),
   invGridHotbar: document.getElementById('inv-grid-hotbar'),
@@ -180,7 +205,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'h
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 el.container.appendChild(renderer.domElement);
@@ -295,9 +320,15 @@ let party = null;
 let joiningRoom = false;
 const lootedShelves = new Set();
 const chestStorage = new Map(); // "x,y,z" -> Array<slot|null> (length CHEST_SIZE)
+const furnaceMgr = new FurnaceManager();
 const SHELF_SIZE = 12;
 const CAR_STORAGE = { glove: 6, trunk: 24 };
 let openStorage = null;
+let openFurnaceKey = null;
+let furnaceInsertMode = 'auto'; // auto | input | fuel
+let workbenchCategory = 'all';
+let selectedWorkbenchRecipeId = RECIPES[0]?.id || null;
+let stationScanTimer = 0;
 
 let selectedProf = 'firefighter';
 let selectedTraits = new Set();
@@ -409,6 +440,8 @@ function hideAllScreens() {
   el.menuPause.classList.add('hidden');
   el.menuInventory.classList.add('hidden');
   if (el.menuChest) el.menuChest.classList.add('hidden');
+  if (el.menuFurnace) el.menuFurnace.classList.add('hidden');
+  if (el.menuWorkbench) el.menuWorkbench.classList.add('hidden');
   netMenu.classList.add('hidden');
   inviteMenu.classList.add('hidden');
   el.menuGameover.classList.add('hidden');
@@ -550,6 +583,288 @@ function openChest(x, y, z) {
   const parts = world.chestParts(x, y, z).map(cell => storageSlots(cell.join(','), CHEST_SIZE));
   openStorage = { title: parts.length === 2 ? 'Двойной сундук' : 'Сундук', parts };
   setAppState('chest');
+}
+
+function renderStationSlotButton(button, slot, placeholder) {
+  if (!button) return;
+  button.replaceChildren();
+  button.disabled = !slot;
+  if (slot && ITEMS[slot.id]) {
+    const def = ITEMS[slot.id];
+    button.title = `${def.name} ×${slot.count} (клик — забрать)`;
+    const img = document.createElement('img');
+    img.src = itemIcons[slot.id] || '';
+    img.alt = def.name;
+    button.append(img);
+    if (slot.count > 1) {
+      const count = document.createElement('span');
+      count.className = 'slot-count';
+      count.textContent = String(slot.count);
+      button.append(count);
+    }
+  } else {
+    button.title = placeholder;
+  }
+}
+
+function updateFurnaceProgressUI() {
+  if (appState !== 'furnace' || !openFurnaceKey) return;
+  const f = furnaceMgr.getOrCreate(openFurnaceKey);
+  const burnPct = f.burnMax > 0 ? Math.min(100, (f.burnTime / f.burnMax) * 100) : 0;
+  el.furnaceFlameFill.style.width = `${burnPct.toFixed(1)}%`;
+  el.furnaceBurnText.textContent = f.burnTime > 0
+    ? `🔥 Горит: ${Math.ceil(f.burnTime)} с`
+    : 'Огонь погашен';
+  const recipe = f.input ? findFurnaceRecipe(f.input.id) : null;
+  const cookPct = f.cookDuration > 0 ? Math.min(100, (f.cookTime / f.cookDuration) * 100) : 0;
+  el.furnaceProgressFill.style.width = `${cookPct.toFixed(1)}%`;
+  if (recipe && f.burnTime > 0 && f.input && f.input.count >= recipe.inputCount) {
+    el.furnaceRecipeLabel.textContent = `${recipe.label} · ${Math.round(cookPct)}%`;
+  } else if (recipe && f.input && f.input.count < recipe.inputCount) {
+    el.furnaceRecipeLabel.textContent = `Нужно ещё ${recipe.inputCount - f.input.count} шт. (${ITEMS[recipe.inputId].name})`;
+  } else if (recipe && f.burnTime <= 0 && !f.fuel) {
+    el.furnaceRecipeLabel.textContent = 'Добавьте топливо (уголь, брёвна, доски)';
+  } else {
+    el.furnaceRecipeLabel.textContent = 'Положите сырьё и топливо';
+  }
+}
+
+function renderFurnaceModal() {
+  if (!openFurnaceKey || !el.menuFurnace) return;
+  const f = furnaceMgr.getOrCreate(openFurnaceKey);
+  renderStationSlotButton(el.furnaceSlotInput, f.input, 'Пустой слот сырья');
+  renderStationSlotButton(el.furnaceSlotFuel, f.fuel, 'Пустой слот топлива');
+  renderStationSlotButton(el.furnaceSlotOutput, f.output, 'Пустой слот результата');
+  updateFurnaceProgressUI();
+
+  el.furnaceModeAuto.classList.toggle('primary', furnaceInsertMode === 'auto');
+  el.furnaceModeInput.classList.toggle('primary', furnaceInsertMode === 'input');
+  el.furnaceModeFuel.classList.toggle('primary', furnaceInsertMode === 'fuel');
+
+  el.furnaceRecipesStrip.replaceChildren();
+  for (const r of FURNACE_RECIPES) {
+    const inDef = ITEMS[r.inputId];
+    const outDef = ITEMS[r.outputId];
+    const have = inventory.countItem(r.inputId);
+    const chip = document.createElement('div');
+    chip.className = 'furnace-recipe-chip';
+    const left = document.createElement('div');
+    left.className = 'furnace-recipe-chip-left';
+    const imgIn = document.createElement('img');
+    imgIn.src = itemIcons[r.inputId] || '';
+    const imgOut = document.createElement('img');
+    imgOut.src = itemIcons[r.outputId] || '';
+    const txt = document.createElement('span');
+    txt.textContent = `${inDef.name} ×${r.inputCount} → ${outDef.name} ×${r.outputCount}`;
+    left.append(imgIn, txt, imgOut);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small' + (have >= r.inputCount ? ' primary' : '');
+    btn.textContent = have >= r.inputCount ? `Загрузить (${have})` : 'Нет сырья';
+    btn.disabled = have < r.inputCount;
+    btn.onclick = () => {
+      const count = inventory.countItem(r.inputId);
+      const inserted = furnaceMgr.insertInto(openFurnaceKey, 'input', r.inputId, count);
+      if (inserted > 0) {
+        inventory.removeItem(r.inputId, inserted);
+        sound.pickup();
+        updateHotbarUI();
+        updateWeaponHUD();
+        renderFurnaceModal();
+      } else {
+        showToast('Слот сырья занят другим предметом или заполнен.');
+      }
+    };
+    chip.append(left, btn);
+    el.furnaceRecipesStrip.append(chip);
+  }
+
+  el.furnacePlayerGrid.replaceChildren();
+  for (let i = 0; i < inventory.slots.length; i++) {
+    const slot = inventory.slots[i];
+    const btn = createSlotElement(i, i < HOTBAR_SIZE, true);
+    const isInput = slot ? Boolean(findFurnaceRecipe(slot.id)) : false;
+    const isFuel = slot ? getFuelBurnTime(slot.id) > 0 : false;
+    const usable = Boolean(slot && (
+      (furnaceInsertMode === 'input' && isInput) ||
+      (furnaceInsertMode === 'fuel' && isFuel) ||
+      (furnaceInsertMode === 'auto' && (isInput || isFuel))
+    ));
+    btn.disabled = !usable;
+    if (usable) {
+      btn.onclick = () => {
+        let target = furnaceInsertMode;
+        if (target === 'auto') {
+          if (isInput && !isFuel) target = 'input';
+          else if (isFuel && !isInput) target = 'fuel';
+          else target = (!f.fuel || f.fuel.id === slot.id) ? 'fuel' : 'input';
+        }
+        const inserted = furnaceMgr.insertInto(openFurnaceKey, target, slot.id, slot.count);
+        if (inserted > 0) {
+          slot.count -= inserted;
+          if (slot.count <= 0) inventory.slots[i] = null;
+          sound.pickup();
+          updateHotbarUI();
+          updateWeaponHUD();
+          renderFurnaceModal();
+        } else {
+          showToast(target === 'fuel' ? 'Слот топлива занят.' : 'Слот сырья занят.');
+        }
+      };
+    }
+    el.furnacePlayerGrid.append(btn);
+  }
+}
+
+function openFurnace(x, y, z) {
+  openFurnaceKey = `${x},${y},${z}`;
+  furnaceMgr.getOrCreate(openFurnaceKey);
+  player.nearFurnace = true;
+  setAppState('furnace');
+}
+
+const WB_CATEGORIES = [
+  ['all', 'Всё'],
+  ['weapons', 'Оружие'],
+  ['tools', 'Инструменты'],
+  ['gear', 'Рюкзаки'],
+  ['base', 'База и стройка'],
+  ['ammo', 'Патроны'],
+  ['meds', 'Медицина'],
+];
+
+function maxCraftableTimes(recipe, stations) {
+  let maxN = 99;
+  for (const req of recipe.inputs) {
+    maxN = Math.min(maxN, Math.floor(inventory.countItem(req.id) / req.count));
+  }
+  if (maxN <= 0 || !inventory.canCraft(recipe, stations)) return 0;
+  return maxN;
+}
+
+function renderWorkbenchModal() {
+  if (!el.menuWorkbench) return;
+  const stations = { ...getStationFlags(), nearWorkbench: true };
+  el.wbCategories.replaceChildren();
+  for (const [catId, label] of WB_CATEGORIES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small' + (workbenchCategory === catId ? ' primary' : '');
+    btn.textContent = label;
+    btn.onclick = () => {
+      workbenchCategory = catId;
+      renderWorkbenchModal();
+    };
+    el.wbCategories.append(btn);
+  }
+
+  const catalog = RECIPES.filter((r) => !r.needsCampfire && !r.needsFurnace &&
+    (workbenchCategory === 'all' || r.category === workbenchCategory));
+  if (!catalog.some((r) => r.id === selectedWorkbenchRecipeId)) {
+    selectedWorkbenchRecipeId = catalog[0]?.id || null;
+  }
+
+  const scroll = el.wbRecipeList.scrollTop;
+  el.wbRecipeList.replaceChildren();
+  for (const r of catalog) {
+    const outDef = ITEMS[r.output.id];
+    const can = inventory.canCraft(r, stations);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `wb-recipe-item${r.id === selectedWorkbenchRecipeId ? ' selected' : ''}${can ? ' craftable' : ''}`;
+    const left = document.createElement('div');
+    left.className = 'wb-recipe-item-left';
+    const img = document.createElement('img');
+    img.src = itemIcons[r.output.id] || '';
+    const title = document.createElement('span');
+    title.textContent = `${outDef.name}${r.output.count > 1 ? ` ×${r.output.count}` : ''}`;
+    left.append(img, title);
+    const badge = document.createElement('span');
+    badge.className = 'wb-badge';
+    badge.textContent = can ? '✓ Готово' : (r.needsWorkbench ? 'Верстак' : 'Нет рес.');
+    btn.append(left, badge);
+    btn.onclick = () => {
+      selectedWorkbenchRecipeId = r.id;
+      renderWorkbenchModal();
+    };
+    el.wbRecipeList.append(btn);
+  }
+  el.wbRecipeList.scrollTop = scroll;
+
+  el.wbDetail.replaceChildren();
+  const active = catalog.find((r) => r.id === selectedWorkbenchRecipeId);
+  if (active) {
+    const outDef = ITEMS[active.output.id];
+    const head = document.createElement('div');
+    head.className = 'wb-detail-head';
+    const img = document.createElement('img');
+    img.src = itemIcons[active.output.id] || '';
+    const info = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'wb-detail-title';
+    title.textContent = `${outDef.name}${active.output.count > 1 ? ` ×${active.output.count}` : ''}`;
+    const desc = document.createElement('div');
+    desc.className = 'wb-detail-desc';
+    desc.textContent = outDef.desc || '';
+    info.append(title, desc);
+    head.append(img, info);
+
+    const ingWrap = document.createElement('div');
+    ingWrap.className = 'wb-ingredients';
+    for (const req of active.inputs) {
+      const have = inventory.countItem(req.id);
+      const ok = have >= req.count;
+      const card = document.createElement('div');
+      card.className = `wb-ing-card ${ok ? 'ok' : 'missing'}`;
+      const iImg = document.createElement('img');
+      iImg.src = itemIcons[req.id] || '';
+      const span = document.createElement('span');
+      span.textContent = `${ITEMS[req.id].name}: ${have}/${req.count}`;
+      card.append(iImg, span);
+      ingWrap.append(card);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'wb-craft-actions';
+    const maxN = maxCraftableTimes(active, stations);
+    const doCraft = (times) => {
+      let made = 0;
+      for (let t = 0; t < times; t++) {
+        if (!inventory.craft(active.id, stations)) break;
+        made++;
+      }
+      if (made > 0) {
+        sound.craft();
+        gainSkillXp('carpentry', 24 * made);
+        showToast(`Создано на верстаке: ${outDef.name} ×${active.output.count * made}`);
+        updateHotbarUI();
+        updateWeaponHUD();
+        renderWorkbenchModal();
+      }
+    };
+    for (const [label, count] of [['Создать ×1', 1], ['×5', 5], [`Макс. (×${maxN})`, maxN]]) {
+      if (count === 5 && maxN < 2) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn small' + (count === 1 ? ' primary' : '');
+      b.textContent = label;
+      b.disabled = maxN <= 0;
+      b.onclick = () => doCraft(Math.min(count, maxN));
+      actions.append(b);
+    }
+    el.wbDetail.append(head, ingWrap, actions);
+  }
+
+  el.wbPlayerGrid.replaceChildren();
+  for (let i = 0; i < inventory.slots.length; i++) {
+    const slotEl = createSlotElement(i, i < HOTBAR_SIZE, false);
+    el.wbPlayerGrid.append(slotEl);
+  }
+}
+
+function openWorkbench() {
+  player.nearWorkbench = true;
+  setAppState('workbench');
 }
 
 function openVehicleStorage(car, compartment) {
@@ -776,6 +1091,16 @@ function setAppState(nextState) {
     if (el.menuChest) el.menuChest.classList.remove('hidden');
     renderChestModal();
     exitPointerLockSafe();
+  } else if (nextState === 'furnace') {
+    el.hud.classList.remove('hidden');
+    if (el.menuFurnace) el.menuFurnace.classList.remove('hidden');
+    renderFurnaceModal();
+    exitPointerLockSafe();
+  } else if (nextState === 'workbench') {
+    el.hud.classList.remove('hidden');
+    if (el.menuWorkbench) el.menuWorkbench.classList.remove('hidden');
+    renderWorkbenchModal();
+    exitPointerLockSafe();
   } else if (nextState === 'settings') {
     const inSession = settingsReturnTo === 'paused';
     document.querySelector('#current-face-row').hidden = !inSession;
@@ -792,6 +1117,8 @@ function setAppState(nextState) {
     el.valSensitivity.textContent = settings.sensitivity.toFixed(1);
     el.optVolume.value = Math.round(settings.volume * 100);
     el.valVolume.textContent = `${Math.round(settings.volume * 100)}%`;
+    if (el.optFpsLimit) el.optFpsLimit.value = String(settings.fpsLimit ?? 0);
+    if (el.optShowFps) el.optShowFps.checked = settings.showFps !== false;
     el.menuSettings.classList.remove('hidden');
     exitPointerLockSafe();
   } else if (nextState === 'gameover') {
@@ -863,7 +1190,10 @@ function resetSession() {
   wildlifeMgr.clearAll();
   lootedShelves.clear();
   chestStorage.clear();
+  furnaceMgr.clear();
   openStorage = null;
+  openFurnaceKey = null;
+  stationScanTimer = 0;
   Object.assign(player, playerDefaults);
   player.vel.set(0, 0, 0);
   activeInvTab = 'inv';
@@ -895,7 +1225,9 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   baseWaypoint = { ...CITY_BASE };
   inventory.giveStarterKit(pz.getProfession(), pz.hasTrait('smoker'));
 
-  player.pos.set(8.5, world.getSurfaceY(8, 8) + 0.1, 8.5);
+  const spawnX = Number.isFinite(room?.spawn?.x) ? room.spawn.x : 8.5;
+  const spawnZ = Number.isFinite(room?.spawn?.z) ? room.spawn.z : 8.5;
+  player.pos.set(spawnX, world.getSurfaceY(spawnX, spawnZ) + 0.1, spawnZ);
   player.yaw = 0.7;
   player.pitch = -0.05;
   player.hp = pz.getMaxHp();
@@ -941,12 +1273,15 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
         }
       },
       disconnect: () => {
-        setAppState('multiplayer');
-        party.close();
+        const activeParty = party;
+        const activeHost = embeddedHost;
         party = null;
         embeddedHost = null;
+        activeParty?.close();
+        activeHost?.close();
         partyStatus.classList.add('hidden');
-        netStatus.textContent = 'Связь прервалась. Войдите в комнату снова.';
+        setAppState('multiplayer');
+        netStatus.textContent = 'Связь с комнатой прервалась. Попробуйте войти снова.';
       },
     });
   }
@@ -984,6 +1319,7 @@ function continueSavedGame() {
       chestStorage.set(k, arr);
     }
   }
+  furnaceMgr.deserialize(data.furnaces);
   dropMgr.restore(data.drops);
   if (data.pz) pz.deserialize(data.pz);
   else pz.reset('firefighter', []);
@@ -1045,6 +1381,7 @@ function performSave(silent = false) {
     vehicles: fleet.serialize(),
     lootedShelves: [...lootedShelves],
     chests: Object.fromEntries(chestStorage),
+    furnaces: furnaceMgr.serialize(),
     blockDamage: Object.fromEntries(world.blockDamage),
     player: {
       x: player.pos.x,
@@ -1803,6 +2140,8 @@ function breakBlock(x, y, z, blockId) {
     world.breakChest(x, y, z);
   } else if (info.isDoor) {
     world.breakDoorPair(x, y, z);
+  } else if (info.wreckHeight) {
+    world.breakWreck(x, y, z);
   } else {
     world.setBlock(x, y, z, BLOCK.AIR);
   }
@@ -1817,6 +2156,15 @@ function breakBlock(x, y, z, blockId) {
       }
     }
     chestStorage.delete(storageKey);
+  }
+  if (info.isFurnace) {
+    for (const fDrop of furnaceMgr.removeFurnace(blockKey)) {
+      dropMgr.spawn(fDrop.id, fDrop.count, x + 0.5, y + 0.5, z + 0.5, { notify: true });
+    }
+    if (openFurnaceKey === blockKey) {
+      openFurnaceKey = null;
+      if (appState === 'furnace') resumePlay();
+    }
   }
   worldStats.blocksMined++;
   zombieMgr.alertNear(player.pos, 9);
@@ -1975,12 +2323,13 @@ function handleRightClick() {
     return;
   }
 
-  // 1f. Furnace / Workbench (ПКМ — открыть крафт с активной станцией!)
-  if (hit && (BLOCK_INFO[hit.blockId]?.isFurnace || BLOCK_INFO[hit.blockId]?.isWorkbench)) {
-    if (BLOCK_INFO[hit.blockId].isFurnace) player.nearFurnace = true;
-    if (BLOCK_INFO[hit.blockId].isWorkbench) player.nearWorkbench = true;
-    activeInvTab = 'inv';
-    setAppState('inventory');
+  // 1f. Furnace / Workbench (ПКМ — открыть отдельный интерфейс печки или верстака!)
+  if (hit && BLOCK_INFO[hit.blockId]?.isFurnace) {
+    openFurnace(hit.x, hit.y, hit.z);
+    return;
+  }
+  if (hit && BLOCK_INFO[hit.blockId]?.isWorkbench) {
+    openWorkbench();
     return;
   }
 
@@ -2044,6 +2393,21 @@ function useConsumable(index) {
   const slot = inventory.slots[index];
   const item = slot ? ITEMS[slot.id] : null;
   if (item?.type !== 'consumable') return false;
+  if (item.vehicleRepair) {
+    const car = fleet.driver || fleet.nearest(player.pos, 3.4);
+    if (!car || Math.abs(car.speed) > 0.7 || car.condition >= 100) {
+      showToast('Нужна припаркованная повреждённая машина.');
+      return false;
+    }
+    fleet.repair(car, item.vehicleRepair);
+    inventory.consumeSlot(index);
+    gainSkillXp('carpentry', 26);
+    sound.craft();
+    particles.burst(new THREE.Vector3(car.x, car.y + 1.0, car.z), 0x8ef294, 14, 3.0);
+    updateHotbarUI();
+    showToast(`🔧 Машина отремонтирована ремкомплектом: кузов ${Math.round(car.condition)}%`);
+    return true;
+  }
   if (item.fuel) {
     const car = fleet.driver || fleet.nearest(player.pos, 3.2);
     if (!car || Math.abs(car.speed) > .7 || car.fuel >= 100) {
@@ -2145,6 +2509,9 @@ function handlePlayerDamage(amount, reason = 'Вас растерзали зом
   const isLiveSession =
     appState === 'playing' ||
     appState === 'inventory' ||
+    appState === 'chest' ||
+    appState === 'furnace' ||
+    appState === 'workbench' ||
     appState === 'paused' ||
     (appState === 'settings' && settingsReturnTo === 'paused');
   if (!isLiveSession) return;
@@ -2223,6 +2590,19 @@ function renderMoodles() {
 }
 
 // ---------------- DAY / NIGHT & LIGHTING ----------------
+const _nightCol = new THREE.Color();
+const _dayCol = new THREE.Color();
+const _sunsetCol = new THREE.Color(0xe87b3a);
+const _skyCol = new THREE.Color();
+const _sunCol = new THREE.Color();
+const _sunDayCol = new THREE.Color(0xfff8ea);
+const _sunSetCol = new THREE.Color(0xff9b52);
+const _stationOrigin = new THREE.Vector3();
+const _stationDir = new THREE.Vector3();
+let _lastHudDay = '';
+let _lastHudWeather = '';
+let _lastHudCoords = '';
+
 function updateDayNight(dt) {
   if (!party) atmosphere.advanceWeather(dt, (weather) => {
     showToast(weather.warn || 'Погода прояснилась.');
@@ -2279,31 +2659,30 @@ function updateDayNight(dt) {
   const dayFactor = Math.max(0, Math.min(1, (sunY + 0.18) / 0.55));
   const sunsetFactor = Math.max(0, 1 - Math.abs(sunY) / 0.28);
 
-  const nightColor = new THREE.Color(wId === 'rad_storm' ? 0x16220e : 0x0a1022);
+  _nightCol.setHex(wId === 'rad_storm' ? 0x16220e : 0x0a1022);
   const dayHex =
     wId === 'acid_rain' ? 0x566e4e :
     wId === 'rad_storm' ? 0x7d7a3c :
     wId === 'blizzard' ? 0x9fb5cc :
     0x79a8ff;
-  const dayColor = new THREE.Color(dayHex);
-  const sunsetColor = new THREE.Color(0xe87b3a);
+  _dayCol.setHex(dayHex);
 
-  const skyColor = nightColor.clone().lerp(dayColor, dayFactor);
-  skyColor.lerp(sunsetColor, sunsetFactor * (isHazardous ? 0.22 : 0.65));
+  _skyCol.copy(_nightCol).lerp(_dayCol, dayFactor);
+  _skyCol.lerp(_sunsetCol, sunsetFactor * (isHazardous ? 0.22 : 0.65));
 
-  scene.background.copy(skyColor);
-  scene.fog.color.copy(skyColor);
+  scene.background.copy(_skyCol);
+  scene.fog.color.copy(_skyCol);
   scene.fog.density =
     wId === 'rad_storm' ? 0.036 :
     wId === 'blizzard' ? 0.034 :
     wId === 'acid_rain' ? 0.026 :
     isNight ? 0.032 : 0.013;
 
-  // Dynamic sun color
-  const sunCol = new THREE.Color(0x88a8dd)
-    .lerp(new THREE.Color(0xfff8ea), dayFactor)
-    .lerp(new THREE.Color(0xff9b52), sunsetFactor * 0.65);
-  sunLight.color.copy(sunCol);
+  // Dynamic sun color (zero per-frame allocations)
+  _sunCol.setHex(0x88a8dd)
+    .lerp(_sunDayCol, dayFactor)
+    .lerp(_sunSetCol, sunsetFactor * 0.65);
+  sunLight.color.copy(_sunCol);
 
   const weatherDim = isHazardous ? 0.74 : 1.0;
   hemiLight.color.setHex(
@@ -2323,23 +2702,36 @@ function updateDayNight(dt) {
   // Update clouds, night stars, hazardous weather particles & bullet tracers
   atmosphere.update(dt, player.pos, dayFactor, sunsetFactor);
 
-  // Format clock HH:MM
+  // Format clock HH:MM (dirty-checked to avoid DOM thrash at 144–360Hz)
   const totalMins = Math.floor(worldStats.timeOfDay * 24 * 60);
   const hh = String(Math.floor(totalMins / 60)).padStart(2, '0');
   const mm = String(totalMins % 60).padStart(2, '0');
-  el.hudDay.textContent = `День ${worldStats.day} • ${hh}:${mm} ${isNight ? '🌙' : weather.icon}`;
+  const dayText = `День ${worldStats.day} • ${hh}:${mm} ${isNight ? '🌙' : weather.icon}`;
+  if (dayText !== _lastHudDay) {
+    _lastHudDay = dayText;
+    el.hudDay.textContent = dayText;
+  }
 
   // Attach dynamic flickering PointLights to nearest torches/campfires
   const flicker = 0.92 + Math.sin(performance.now() * 0.015) * 0.08 + Math.random() * 0.06;
   const nearby = [];
-  let nearCampfire = false;
-  let nearFurnace = false;
-  const stationOrigin = new THREE.Vector3(player.pos.x, player.pos.y + 1.35, player.pos.z);
+  let nearCampfire = player.nearCampfire;
+  let nearFurnace = player.nearFurnace;
+  let nearWorkbench = player.nearWorkbench;
+  stationScanTimer -= dt;
+  const runStationScan = stationScanTimer <= 0;
+  if (runStationScan) {
+    stationScanTimer = 0.24;
+    nearCampfire = false;
+    nearFurnace = false;
+    nearWorkbench = false;
+  }
+  _stationOrigin.set(player.pos.x, player.pos.y + 1.35, player.pos.z);
   const stationReachable = (x, y, z, range) => {
-    const direction = new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5).sub(stationOrigin);
-    const distance = direction.length();
+    _stationDir.set(x + 0.5 - _stationOrigin.x, y + 0.5 - _stationOrigin.y, z + 0.5 - _stationOrigin.z);
+    const distance = _stationDir.length();
     if (distance > range) return false;
-    const blocker = world.raycast(stationOrigin, direction.normalize(), distance, true);
+    const blocker = world.raycast(_stationOrigin, _stationDir.divideScalar(distance || 1), distance, true);
     return !blocker || (blocker.x === x && blocker.y === y && blocker.z === z);
   };
 
@@ -2351,7 +2743,7 @@ function updateDayNight(dt) {
       (lb.z + 0.5 - player.pos.z) ** 2;
     if (d2 < 34 * 34) {
       nearby.push({ lb, d2 });
-      if ((lb.blockId === BLOCK.CAMPFIRE || lb.blockId === BLOCK.FURNACE) && d2 < 36) {
+      if (runStationScan && (lb.blockId === BLOCK.CAMPFIRE || lb.blockId === BLOCK.FURNACE) && d2 < 36) {
         if (stationReachable(lb.x, lb.y, lb.z, 5.5)) {
           if (lb.blockId === BLOCK.CAMPFIRE) nearCampfire = true;
           if (lb.blockId === BLOCK.FURNACE) nearFurnace = true;
@@ -2361,17 +2753,18 @@ function updateDayNight(dt) {
   }
   nearby.sort((a, b) => a.d2 - b.d2);
 
-  // A wall or floor between the player and a station blocks crafting.
-  let nearWorkbench = false;
-  const pbx = Math.floor(player.pos.x);
-  const pby = Math.floor(player.pos.y);
-  const pbz = Math.floor(player.pos.z);
-  for (let dx = -5; dx <= 5 && !nearWorkbench; dx++) {
-    for (let dy = -2; dy <= 3 && !nearWorkbench; dy++) {
-      for (let dz = -5; dz <= 5 && !nearWorkbench; dz++) {
-        const x = pbx + dx, y = pby + dy, z = pbz + dz;
-        if (world.getBlock(x, y, z) === BLOCK.WORKBENCH && stationReachable(x, y, z, 5.5)) {
-          nearWorkbench = true;
+  // Throttled 4Hz workbench scan (eliminates 726 voxel lookups/frame at 240Hz!)
+  if (runStationScan) {
+    const pbx = Math.floor(player.pos.x);
+    const pby = Math.floor(player.pos.y);
+    const pbz = Math.floor(player.pos.z);
+    for (let dx = -5; dx <= 5 && !nearWorkbench; dx++) {
+      for (let dy = -2; dy <= 3 && !nearWorkbench; dy++) {
+        for (let dz = -5; dz <= 5 && !nearWorkbench; dz++) {
+          const x = pbx + dx, y = pby + dy, z = pbz + dz;
+          if (world.getBlock(x, y, z) === BLOCK.WORKBENCH && stationReachable(x, y, z, 5.5)) {
+            nearWorkbench = true;
+          }
         }
       }
     }
@@ -2404,7 +2797,11 @@ function updateDayNight(dt) {
   const shelterTag = weather.needsShelter
     ? (player.underRoof || (weather.warmthProtects && warmSource) ? ' [Укрытие ✓]' : ' [ОПАСНО!]')
     : '';
-  el.hudWeather.textContent = `Погода: ${weather.name} ${weather.icon}${shelterTag}`;
+  const weatherText = `Погода: ${weather.name} ${weather.icon}${shelterTag}`;
+  if (weatherText !== _lastHudWeather) {
+    _lastHudWeather = weatherText;
+    el.hudWeather.textContent = weatherText;
+  }
 
   // Campfire / Furnace warmth gentle healing & panic calming
   if (warmSource) player.panic = Math.max(0, player.panic - 8 * dt);
@@ -2422,20 +2819,56 @@ function updateDayNight(dt) {
   return isNight;
 }
 
-// ---------------- MAIN LOOP ----------------
+// ---------------- MAIN LOOP (60 Hz to Unlimited FPS) ----------------
 let lastTime = performance.now();
+let lastFrameRender = performance.now();
 let lastLobbyRender = 0;
+let fpsFrames = 0;
+let fpsAccum = 0;
+let currentFps = 60;
+let smoothedFrameMs = 16.6;
 
 function roomPlayerState(moving) {
   return { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, face: player.face, crouch: player.crouching,
-    moving, alive: player.hp > 0, held: inventory.getSelectedItem()?.id,
+    moving, driving: Boolean(fleet.driver), alive: player.hp > 0, held: inventory.getSelectedItem()?.id,
     backpack: inventory.backpack };
+}
+
+function updateFpsBadge(now, frameDt) {
+  if (!el.hudFps) return;
+  const visible = settings.showFps !== false;
+  el.hudFps.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  fpsFrames++;
+  fpsAccum += frameDt;
+  smoothedFrameMs = smoothedFrameMs * 0.9 + (frameDt * 1000) * 0.1;
+  if (fpsAccum >= 0.35) {
+    currentFps = Math.round(fpsFrames / fpsAccum);
+    const capTag = settings.fpsLimit > 0 ? ` / ${settings.fpsLimit}` : ' · Макс.';
+    el.hudFps.textContent = `${currentFps} FPS (${smoothedFrameMs.toFixed(1)} мс${capTag})`;
+    fpsFrames = 0;
+    fpsAccum = 0;
+  }
 }
 
 function tick(now) {
   requestAnimationFrame(tick);
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+
+  // Accurate FPS pacing when user selects a specific refresh cap (60/90/120/144/165/240 Hz);
+  // fpsLimit === 0 runs completely uncapped at native monitor refresh rate!
+  if (settings.fpsLimit > 0) {
+    const minInterval = 1000 / settings.fpsLimit;
+    const elapsed = now - lastFrameRender;
+    if (elapsed < minInterval - 0.6) return;
+    lastFrameRender = now - (elapsed % minInterval);
+  } else {
+    lastFrameRender = now;
+  }
+
+  const rawDt = Math.max(0.0001, (now - lastTime) / 1000);
+  const dt = Math.min(0.05, rawDt);
   lastTime = now;
+  updateFpsBadge(now, rawDt);
 
   // Live panoramic camera while on main menu / char create / exit
   if (appState === 'menu' || appState === 'charcreate' || appState === 'multiplayer' || (appState === 'invite' && !party) || appState === 'exit' ||
@@ -2854,9 +3287,9 @@ function tick(now) {
     }
   }
 
-  // Smooth ADS Zoom when holding RMB with a firearm
+  // Smooth ADS Zoom when holding RMB with a firearm (frame-rate independent!)
   const aiming = Boolean(inControl && mouseRightDown && held && held.type === 'gun' && !player.reloading);
-  player.aimT += ((aiming ? 1 : 0) - player.aimT) * Math.min(1, dt * 12);
+  player.aimT += ((aiming ? 1 : 0) - player.aimT) * (1 - Math.exp(-dt * 12));
   const targetFov = 75 - player.aimT * 23;
   if (Math.abs(camera.fov - targetFov) > 0.05) {
     camera.fov = targetFov;
@@ -2932,9 +3365,31 @@ function tick(now) {
     resetMining();
   }
 
-  // 6. Infinite World Chunk Streaming + Zombies + 3D Drops + Particles
-  world.updateAround(player.pos.x, player.pos.z, 2);
-  el.hudCoords.textContent = `Координаты: X ${Math.floor(player.pos.x)}, Z ${Math.floor(player.pos.z)}`;
+  // 5b. Live background smelting for all placed furnaces!
+  const furnaceTick = furnaceMgr.tick(dt);
+  if (appState === 'furnace') {
+    if (furnaceTick.completed > 0) {
+      sound.craft();
+      gainSkillXp('cooking', 14 * furnaceTick.completed);
+      renderFurnaceModal();
+    } else if (furnaceTick.anyChanged) {
+      updateFurnaceProgressUI();
+    }
+  } else if (furnaceTick.completed > 0) {
+    gainSkillXp('cooking', 14 * furnaceTick.completed);
+  }
+
+  // 6. Zero-Stutter Time-Budgeted Infinite World Chunk Streaming + Zombies + 3D Drops + Particles
+  const streamBudgetMs = currentFps >= 110 ? 1.6 : 2.6;
+  const maxMeshes = currentFps >= 110 ? 1 : 2;
+  const fwdX = driving ? -Math.sin(driving.yaw) * Math.sign(driving.speed || 1) : -Math.sin(player.yaw);
+  const fwdZ = driving ? -Math.cos(driving.yaw) * Math.sign(driving.speed || 1) : -Math.cos(player.yaw);
+  world.updateAround(player.pos.x, player.pos.z, maxMeshes, streamBudgetMs, fwdX, fwdZ);
+  const coordsText = `Координаты: X ${Math.floor(player.pos.x)}, Z ${Math.floor(player.pos.z)}`;
+  if (coordsText !== _lastHudCoords) {
+    _lastHudCoords = coordsText;
+    el.hudCoords.textContent = coordsText;
+  }
   const villageHint = document.querySelector('#hud-village');
   villageHint.hidden = world.generatorVersion < 6;
   if (!villageHint.hidden) {
@@ -3231,7 +3686,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
 
   if (e.code === 'Escape') {
-    if (appState === 'inventory' || appState === 'chest' || appState === 'paused') {
+    if (appState === 'inventory' || appState === 'chest' || appState === 'furnace' || appState === 'workbench' || appState === 'paused') {
       resumePlay();
     } else if (appState === 'settings') {
       setAppState(settingsReturnTo);
@@ -3249,7 +3704,7 @@ window.addEventListener('keydown', (e) => {
     if (appState === 'playing') {
       activeInvTab = 'inv';
       setAppState('inventory');
-    } else if (appState === 'chest') {
+    } else if (appState === 'chest' || appState === 'furnace' || appState === 'workbench') {
       resumePlay();
     } else if (appState === 'inventory') {
       if (activeInvTab === 'inv') resumePlay();
@@ -3465,7 +3920,9 @@ async function connectOnline(create) {
       showInviteMenu();
     } else {
       const code = document.querySelector('#net-short-code').value;
-      const { info, transport } = await joinInternetRoom(code, multiplayerName(), turn, controller.signal);
+      const { info, transport } = await joinInternetRoom(code, multiplayerName(), turn, controller.signal, (msg) => {
+        if (!controller.signal.aborted) netStatus.textContent = msg;
+      });
       if (controller.signal.aborted || appState !== 'multiplayer') {
         transport.close();
         return;
@@ -3631,7 +4088,8 @@ async function connectRoom(action) {
 }
 
 document.querySelector('#btn-multiplayer').addEventListener('click', () => {
-  document.querySelector('#net-server').hidden = location.protocol === 'file:';
+  const isLocalHttp = location.protocol === 'http:' && !location.hostname.endsWith('github.io');
+  document.querySelector('#net-server').hidden = !isLocalHttp;
   document.querySelector('#net-answer-box').hidden = true;
   document.querySelector('#net-turn-url').value = settings.turnUrl || '';
   document.querySelector('#net-turn-user').value = settings.turnUser || '';
@@ -3700,6 +4158,20 @@ el.optVolume.addEventListener('input', () => {
   sound.setVolume(settings.volume);
   saveSettings(settings);
 });
+if (el.optFpsLimit) {
+  el.optFpsLimit.addEventListener('change', () => {
+    settings.fpsLimit = parseInt(el.optFpsLimit.value, 10) || 0;
+    saveSettings(settings);
+    showToast(settings.fpsLimit > 0 ? `Лимит кадров: ${settings.fpsLimit} FPS` : 'Лимит кадров снят (максимум монитора)');
+  });
+}
+if (el.optShowFps) {
+  el.optShowFps.addEventListener('change', () => {
+    settings.showFps = el.optShowFps.checked;
+    saveSettings(settings);
+    if (el.hudFps) el.hudFps.classList.toggle('hidden', !settings.showFps);
+  });
+}
 
 el.btnResume.addEventListener('click', resumePlay);
 el.btnSave.addEventListener('click', () => performSave(false));
@@ -3714,6 +4186,43 @@ el.btnToMain.addEventListener('click', () => {
 
 el.btnCloseInv.addEventListener('click', resumePlay);
 if (el.btnCloseChest) el.btnCloseChest.addEventListener('click', resumePlay);
+if (el.btnCloseFurnace) el.btnCloseFurnace.addEventListener('click', resumePlay);
+if (el.btnCloseWorkbench) el.btnCloseWorkbench.addEventListener('click', resumePlay);
+if (el.furnaceModeAuto) {
+  for (const [btn, mode] of [[el.furnaceModeAuto, 'auto'], [el.furnaceModeInput, 'input'], [el.furnaceModeFuel, 'fuel']]) {
+    btn.addEventListener('click', () => {
+      furnaceInsertMode = mode;
+      renderFurnaceModal();
+    });
+  }
+}
+for (const [btn, slotName] of [[el.furnaceSlotInput, 'input'], [el.furnaceSlotFuel, 'fuel'], [el.furnaceSlotOutput, 'output']]) {
+  if (!btn) continue;
+  btn.addEventListener('click', () => {
+    if (!openFurnaceKey) return;
+    if (furnaceMgr.takeSlot(openFurnaceKey, slotName, inventory) > 0) {
+      sound.pickup();
+      updateHotbarUI();
+      updateWeaponHUD();
+      renderFurnaceModal();
+    } else {
+      showToast('Рюкзак полон.');
+    }
+  });
+}
+if (el.btnFurnaceTakeAll) {
+  el.btnFurnaceTakeAll.addEventListener('click', () => {
+    if (!openFurnaceKey) return;
+    if (furnaceMgr.takeSlot(openFurnaceKey, 'output', inventory) > 0) {
+      sound.pickup();
+      updateHotbarUI();
+      updateWeaponHUD();
+      renderFurnaceModal();
+    } else {
+      showToast('В печке пока нет готовых предметов.');
+    }
+  });
+}
 if (el.btnUnequipBag) el.btnUnequipBag.addEventListener('click', unequipPlayerBackpack);
 if (el.btnChestTakeAll) {
   el.btnChestTakeAll.addEventListener('click', () => {

@@ -124,16 +124,21 @@ export class ZombieManager {
       this.addModelPart(head, armor, 0.55, 0.20, 0.54, 0, 0.17, -0.024, true);
       this.addModelPart(head, trim, 0.45, 0.044, 0.054, 0, 0.098, 0.248);
       this.addModelPart(group, armor, 0.51, 0.42, 0.115, 0, 1.12, 0.151);
+      this.addModelPart(group, armor, 0.50, 0.36, 0.08, 0, 1.14, -0.15);
+      for (const sx of [-0.30, 0.30]) this.addModelPart(group, armor, 0.16, 0.14, 0.28, sx, 1.38, 0.0);
       for (const x of [-0.13, 0, 0.13]) this.addModelPart(group, trim, 0.09, 0.16, 0.045, x, 1.04, 0.215);
       this.addModelPart(group, tape, 0.15, 0.028, 0.024, 0.01, 1.26, 0.22);
     } else if (runner) {
       this.addModelPart(head, hood, 0.49, 0.118, 0.485, 0, 0.176, -0.027);
       this.addModelPart(head, hood, 0.46, 0.26, 0.095, 0, 0.06, -0.21);
+      this.addModelPart(group, hood, 0.36, 0.10, 0.27, 0, 1.38, -0.02);
       const stripe = this.addModelPart(group, tape, 0.071, 0.44, 0.02, -0.10, 1.10, 0.14);
       stripe.rotation.z = -0.21;
     } else {
       this.addModelPart(head, belt, 0.38, 0.059, 0.31, 0.022, 0.228, -0.051);
       this.addModelPart(group, hood, 0.115, 0.189, 0.035, 0.12, 1.18, 0.146);
+      this.addModelPart(group, belt, 0.46, 0.06, 0.27, 0, 1.37, 0);
+      this.addModelPart(group, trim, 0.05, 0.34, 0.275, -0.16, 1.16, 0);
     }
 
     const arms = [];
@@ -515,8 +520,9 @@ export class ZombieManager {
       if (z.knockdownTimer > 0) {
         z.knockdownTimer -= dt;
         z.group.rotation.x = -Math.PI * 0.48;
-        z.vel.x *= Math.max(0, 1 - dt * 7);
-        z.vel.z *= Math.max(0, 1 - dt * 7);
+        const kdDrag = Math.exp(-dt * 7);
+        z.vel.x *= kdDrag;
+        z.vel.z *= kdDrag;
         if (z.hpBarGroup.visible) {
           z.hpBarGroup.rotation.y = Math.atan2(dx, dz) - z.group.rotation.y;
         }
@@ -573,9 +579,10 @@ export class ZombieManager {
         z.group.rotation.y = z.wanderAngle;
       }
 
-      // Blend knockback velocity
-      z.vel.x *= Math.max(0, 1 - dt * 6);
-      z.vel.z *= Math.max(0, 1 - dt * 6);
+      // Blend knockback velocity (frame-rate independent)
+      const kbDrag = Math.exp(-dt * 6);
+      z.vel.x *= kbDrag;
+      z.vel.z *= kbDrag;
       z.vel.y -= 22 * dt;
 
       // Solid Zombie-to-Zombie separation so zombies NEVER merge inside each other!

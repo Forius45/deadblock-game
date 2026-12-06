@@ -78,6 +78,11 @@ export class AtmosphereSystem {
     // Dynamic weather state (calm long sunny stretches, rarer storms!)
     this.setWeather('clear');
 
+    // Reusable scratch colors (zero per-frame GC allocations at 144–360Hz)
+    this._cloudDay = new THREE.Color();
+    this._cloudNight = new THREE.Color(0x1f2840);
+    this._cloudSunset = new THREE.Color(0xff9e66);
+
     // 4. Bullet tracers
     this.tracers = [];
   }
@@ -124,12 +129,9 @@ export class AtmosphereSystem {
       wId === 'rad_storm' ? 0x998e54 :
       wId === 'blizzard' ? 0xcad9e8 :
       0xffffff;
-    const cloudDay = new THREE.Color(cloudDayHex);
-    const cloudNight = new THREE.Color(0x1f2840);
-    const cloudSunset = new THREE.Color(0xff9e66);
-    const cCol = cloudNight.lerp(cloudDay, dayFactor);
-    cCol.lerp(cloudSunset, sunsetFactor * (isHazardous ? 0.18 : 0.45));
-    this.cloudMat.color.copy(cCol);
+    this._cloudDay.setHex(cloudDayHex);
+    this.cloudMat.color.copy(this._cloudNight).lerp(this._cloudDay, dayFactor)
+      .lerp(this._cloudSunset, sunsetFactor * (isHazardous ? 0.18 : 0.45));
 
     const cloudWind = wId === 'blizzard' ? 3.2 : wId === 'rad_storm' ? 2.4 : 1.0;
     for (const c of this.clouds) {
@@ -250,6 +252,13 @@ const MAP_COLORS = {
   [BLOCK.FURNACE]: '#d96b27',
   [BLOCK.WORKBENCH]: '#a67440',
   [BLOCK.CHEST]: '#b57b38',
+  [BLOCK.WRECK_SIDE_LOW]: '#58626b',
+  [BLOCK.WRECK_SIDE_HIGH]: '#58626b',
+  [BLOCK.POLICE_TILE]: '#425b78',
+  [BLOCK.HOSPITAL_TILE]: '#d9d8ce',
+  [BLOCK.STEEL_BEAM]: '#555d66',
+  [BLOCK.FUEL_PUMP]: '#c23a30',
+  [BLOCK.GLASS_DARK]: '#366575',
 };
 
 export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, baseWaypoint, vehicles = null, animals = null) {

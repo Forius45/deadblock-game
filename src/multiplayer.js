@@ -22,20 +22,23 @@ export async function roomRequest(action, data, signal) {
 function nameTag(name) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
-  canvas.height = 48;
+  canvas.height = 52;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#242019';
-  ctx.fillRect(0, 3, canvas.width, 42);
+  ctx.fillStyle = 'rgba(24, 20, 16, 0.80)';
+  ctx.fillRect(4, 6, canvas.width - 8, 40);
+  ctx.strokeStyle = 'rgba(243, 214, 157, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(4, 6, canvas.width - 8, 40);
   ctx.fillStyle = '#f3d69d';
   ctx.font = 'bold 24px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(name, 128, 33, 244);
+  ctx.fillText(name, 128, 35, 236);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.magFilter = THREE.NearestFilter;
-  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map }));
-  tag.scale.set(2.1, .39, 1);
-  tag.position.y = 2.13;
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true }));
+  tag.scale.set(1.05, 0.22, 1);
+  tag.position.y = 2.12;
   return tag;
 }
 
@@ -59,6 +62,8 @@ export class RoomClient {
   }
 
   close(leave = true) {
+    if (this.closed) return;
+    this.closed = true;
     this.controller.abort();
     for (const entry of this.players.values()) this.removePlayer(entry);
     this.players.clear();
@@ -134,59 +139,59 @@ export class RoomClient {
   update(dt, state) {
     if (this.controller.signal.aborted) return;
     const position = new THREE.Vector3();
-    const alpha = 1-Math.exp(-dt*15);
+    const alpha = 1 - Math.exp(-dt * 16);
     for (const entry of this.players.values()) {
       const s = entry.state, a = entry.avatar;
-      position.set(s.x,s.y,s.z);
-      a.position.lerp(position,alpha);
-      a.visible = Math.hypot(a.position.x-state.x,a.position.y-state.y,a.position.z-state.z) > .68;
-      a.rotation.y += Math.atan2(Math.sin(s.yaw-a.rotation.y),Math.cos(s.yaw-a.rotation.y))*alpha;
-      a.scale.y = s.crouch ? .78 : 1;
-      entry.phase += s.moving ? dt*10 : 0;
-      a.pose(s.moving ? entry.phase : 0,false,0);
+      position.set(s.x, s.y, s.z);
+      a.position.lerp(position, alpha);
+      a.visible = Math.hypot(a.position.x - state.x, a.position.y - state.y, a.position.z - state.z) > 0.35;
+      a.rotation.y += Math.atan2(Math.sin(s.yaw - a.rotation.y), Math.cos(s.yaw - a.rotation.y)) * alpha;
+      a.scale.y = s.driving ? 0.90 : s.crouch ? 0.78 : 1;
+      entry.phase += s.moving && !s.driving ? dt * 10 : 0;
+      a.pose(s.moving && !s.driving ? entry.phase : 0, Boolean(s.driving), 0);
     }
     for (const entry of this.zombies.values()) {
       const s = entry.state, z = entry.zombie;
-      position.set(s.x,s.y,s.z);
-      z.group.position.lerp(position,alpha);
-      z.group.rotation.y += Math.atan2(Math.sin(s.yaw-z.group.rotation.y),Math.cos(s.yaw-z.group.rotation.y))*alpha;
-      const moving = z.group.position.distanceToSquared(position) > .0009;
-      entry.phase += moving ? dt*8 : 0;
-      const swing = moving ? Math.sin(entry.phase)*.5 : 0;
+      position.set(s.x, s.y, s.z);
+      z.group.position.lerp(position, alpha);
+      z.group.rotation.y += Math.atan2(Math.sin(s.yaw - z.group.rotation.y), Math.cos(s.yaw - z.group.rotation.y)) * alpha;
+      const moving = z.group.position.distanceToSquared(position) > 0.0009;
+      entry.phase += moving ? dt * 8 : 0;
+      const swing = moving ? Math.sin(entry.phase) * 0.5 : 0;
       z.leftLeg.rotation.x = swing;
       z.rightLeg.rotation.x = -swing;
     }
     const now = performance.now();
     if (this.inFlight || now < this.nextSync) return;
-    this.nextSync = now + 125;
+    this.nextSync = now + 100;
     this.inFlight = true;
     this.send(state);
   }
 
   async send(state) {
     if (!this.pending) {
-      const blocks = [...this.edits.values()].slice(0,48);
-      for (const [x,y,z] of blocks) this.edits.delete([x,y,z].join(','));
-      this.pending = { sequence: ++this.sequence, blocks, hits: this.hits.splice(0,16) };
+      const blocks = [...this.edits.values()].slice(0, 48);
+      for (const [x, y, z] of blocks) this.edits.delete([x, y, z].join(','));
+      this.pending = { sequence: ++this.sequence, blocks, hits: this.hits.splice(0, 16) };
     }
     try {
-      const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(4500)]);
+      const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(8500)]);
       const result = await this.transport.request('tick', { code: this.info.code, token: this.info.token,
         revision: this.revision, state, ...this.pending }, signal);
       if (this.controller.signal.aborted) return;
       this.lastSuccess = performance.now();
       this.pending = null;
       this.revision = result.revision;
-      for (const [x,y,z,block] of result.blocks) {
-        if (!this.edits.has([x,y,z].join(','))) this.world.applyRoomBlock(x,y,z,block);
+      for (const [x, y, z, block] of result.blocks) {
+        if (!this.edits.has([x, y, z].join(','))) this.world.applyRoomBlock(x, y, z, block);
       }
       this.applyPlayers(result.players);
-      this.applyZombies(result.zombies,state);
+      this.applyZombies(result.zombies, state);
       this.handlers.update(result);
     } catch (error) {
       if (this.controller.signal.aborted) return;
       this.handlers.status('Комната ' + (this.info.displayCode || this.info.code) + ' · Восстановление связи…');
-      if (error.status === 404 || performance.now() - this.lastSuccess > 18000) this.handlers.disconnect();
+      if (error.status === 404 || performance.now() - this.lastSuccess > 35000) this.handlers.disconnect();
     } finally {
       this.inFlight = false;
     }

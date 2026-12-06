@@ -6,7 +6,14 @@ const FRAME_SIZE = 10000;
 
 function makePeer() {
   if (typeof RTCPeerConnection === 'undefined') throw new Error('Для прямого подключения откройте игру в Edge, Chrome или Firefox.');
-  return new RTCPeerConnection({ iceServers: [] });
+  return new RTCPeerConnection({
+    iceServers: [
+      { urls: 'stun:global.stun.twilio.com:3478' },
+      { urls: 'stun:stun.relay.metered.ca:80' },
+      { urls: 'stun:stun.nextcloud.com:3478' },
+      { urls: 'stun:stun.sipgate.net:3478' },
+    ],
+  });
 }
 
 function roomError(message, status = 400) {
@@ -51,8 +58,33 @@ function waitFor(test, target, events, signal, timeoutMessage, failure) {
 
 async function gather(peer, description, signal) {
   await peer.setLocalDescription(description);
-  await waitFor(() => peer.iceGatheringState === 'complete', peer, ['icegatheringstatechange'],
-    AbortSignal.any([signal, AbortSignal.timeout(CONNECT_TIMEOUT)]), 'Браузер не смог подготовить приглашение.');
+  let hasCandidate = false;
+  const onCand = e => { if (e.candidate) hasCandidate = true; };
+  peer.addEventListener('icecandidate', onCand);
+  try {
+    await new Promise((resolve, reject) => {
+      const done = (error) => {
+        clearTimeout(softTimer);
+        peer.removeEventListener('icegatheringstatechange', check);
+        signal.removeEventListener('abort', cancel);
+        if (error) reject(error);
+        else resolve();
+      };
+      const cancel = () => done(signal.reason?.name === 'TimeoutError'
+        ? new Error('Браузер не смог подготовить приглашение.') : signal.reason);
+      const check = () => { if (peer.iceGatheringState === 'complete') done(); };
+      // Finish promptly after 3.5s if ICE candidates are already gathered (avoid waiting on slow STUNs)
+      const softTimer = setTimeout(() => {
+        if (hasCandidate || peer.localDescription?.sdp?.includes('a=candidate:')) done();
+      }, 3500);
+      if (signal.aborted) { cancel(); return; }
+      peer.addEventListener('icegatheringstatechange', check);
+      signal.addEventListener('abort', cancel, { once: true });
+      check();
+    });
+  } finally {
+    peer.removeEventListener('icecandidate', onCand);
+  }
   return encodeDescription(peer.localDescription);
 }
 
@@ -118,7 +150,7 @@ export function remoteRequests(channel) {
   channel.addEventListener('close', () => {
     for (const call of pending.values()) call.complete(roomError('Ведущий закрыл комнату.', 404));
   });
-  return (action, data, signal = AbortSignal.timeout(8000)) => new Promise((resolve, reject) => {
+  return (action, data, signal = AbortSignal.timeout(10000)) => new Promise((resolve, reject) => {
     if (channel.readyState !== 'open') { reject(roomError('Комната отключена.', 404)); return; }
     const key = ++id;
     const complete = (error, value) => {

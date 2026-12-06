@@ -9,6 +9,8 @@ import { ZombieManager } from '../src/zombies.js';
 import { ZomboidState } from '../src/zomboid.js';
 import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND } from '../src/city.js';
 import { findZombieRoute } from '../src/zombie-navigation.js';
+import { FurnaceManager } from '../src/stations.js';
+import { loadSettings } from '../src/save.js';
 
 test('crafting keeps ingredients if there is only space for part of the result', () => {
   const inventory = new Inventory();
@@ -325,4 +327,51 @@ test('windows have one pane and foliage ray picks the visible hanging face', () 
   assert.equal(world.propRotation(10, 7, 10, BLOCK.VINES), 0);
   assert.equal(world.raycast(new THREE.Vector3(9.5, 7.5, 10.8), alongGlass, 2), null);
   assert.equal(world.raycast(new THREE.Vector3(9.5, 7.5, 10.2), alongGlass, 2).blockId, BLOCK.VINES);
+});
+
+test('dedicated FurnaceManager smelts stone, charcoal, and raw food in background and persists across save/load', () => {
+  const mgr = new FurnaceManager();
+  const key = '10,7,10';
+  assert.equal(mgr.insertInto(key, 'input', 'stone', 4), 4);
+  assert.equal(mgr.insertInto(key, 'fuel', 'wood', 1), 1);
+
+  for (let i = 0; i < 120; i++) mgr.tick(0.1);
+  const f = mgr.get(key);
+  assert.equal(f.output?.id, 'metal');
+  assert.ok(f.output.count >= 2);
+  assert.equal(f.input, null);
+
+  const inv = new Inventory();
+  const moved = mgr.takeSlot(key, 'output', inv);
+  assert.equal(moved, 2);
+  assert.equal(inv.countItem('metal'), 2);
+
+  // Smelt wood into charcoal, serialize & restore mid-burn
+  assert.equal(mgr.insertInto(key, 'input', 'wood', 1), 1);
+  mgr.tick(2.5);
+  const saved = mgr.serialize();
+  const restored = new FurnaceManager();
+  restored.deserialize(saved);
+  for (let i = 0; i < 60; i++) restored.tick(0.1);
+  assert.equal(restored.get(key).output?.id, 'charcoal');
+  assert.equal(restored.get(key).output?.count, 2);
+
+  // Breaking furnace returns all remaining contents
+  const drops = restored.removeFurnace(key);
+  assert.equal(drops.some(d => d.id === 'charcoal' && d.count === 2), true);
+  assert.equal(restored.furnaces.has(key), false);
+});
+
+test('workbench recipes and 60Hz-unlimited FPS settings defaults are configured', () => {
+  const defaults = loadSettings();
+  assert.equal(defaults.fpsLimit, 0);
+  assert.equal(defaults.showFps, true);
+  const inv = new Inventory();
+  inv.addItem('metal', 5);
+  inv.addItem('nails', 6);
+  inv.addItem('cloth', 4);
+  assert.equal(inv.craft('craft_repair_kit', { nearWorkbench: false }), false);
+  assert.equal(inv.craft('craft_repair_kit', { nearWorkbench: true }), true);
+  assert.equal(inv.countItem('repair_kit'), 1);
+  assert.ok(RECIPES.every(r => typeof r.category === 'string' && r.category.length > 0));
 });

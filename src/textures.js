@@ -158,30 +158,43 @@ export function createBlockAtlas() {
     }
   });
 
-  // 3: Asphalt (crisp dark tarmac with fine aggregate & realistic cracks)
+  // 3: Asphalt (rich weathered dark tarmac with oil sheen, aggregate pebbles & realistic fissures)
   drawTile(ctx, 3, (c, r, S) => {
-    fillGrainTile(c, r, 0x3a3d42, 9, 8, 2);
-    for (let i = 0; i < 90; i++) {
-      c.fillStyle = r() < 0.5 ? '#4c5057' : '#2b2d32';
-      c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 2, 1);
+    fillGrainTile(c, r, 0x383c41, 10, 9, 2);
+    // Subtle dark tire-wear tracks
+    c.fillStyle = 'rgba(18,20,24,0.16)';
+    c.fillRect(10, 0, 12, S);
+    c.fillRect(42, 0, 12, S);
+    for (let i = 0; i < 140; i++) {
+      c.fillStyle = r() < 0.48 ? '#4e535b' : r() < 0.8 ? '#272a2f' : '#636870';
+      c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 2, r() < 0.35 ? 2 : 1);
     }
-    drawCrack(c, 12, 6, 10, r, '#222428', 1);
-    drawCrack(c, 46, 28, 9, r, '#222428', 1);
+    drawCrack(c, 12, 6, 12, r, '#1d1f23', 1);
+    drawCrack(c, 46, 28, 11, r, '#1d1f23', 1);
+    // Tiny moss speck in crack
+    c.fillStyle = 'rgba(82,126,52,0.45)';
+    c.fillRect(14, 14, 3, 2);
   });
 
-  // 4: Asphalt with crisp painted yellow highway stripe
+  // 4: Asphalt with weathered painted yellow highway stripe & chipped edge
   drawTile(ctx, 4, (c, r, S) => {
-    fillGrainTile(c, r, 0x3a3d42, 9, 8, 2);
-    for (let y = 6; y < S - 6; y++) {
-      for (let x = 27; x < 37; x++) {
-        if (r() > 0.08) {
-          c.fillStyle = shadeRgb(0xdcb13a, Math.floor((r() - 0.5) * 18));
+    fillGrainTile(c, r, 0x383c41, 10, 9, 2);
+    for (let i = 0; i < 70; i++) {
+      c.fillStyle = r() < 0.5 ? '#4c5058' : '#26292e';
+      c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 2, 1);
+    }
+    for (let y = 5; y < S - 5; y++) {
+      for (let x = 26; x < 38; x++) {
+        if (r() > 0.10) {
+          c.fillStyle = shadeRgb(0xe0b43c, Math.floor((r() - 0.5) * 20));
           c.fillRect(x, y, 1, 1);
         }
       }
     }
-    c.fillStyle = 'rgba(255,245,190,0.22)';
-    c.fillRect(28, 6, 2, S - 12);
+    c.fillStyle = 'rgba(255,248,200,0.28)';
+    c.fillRect(28, 5, 2, S - 10);
+    c.fillStyle = 'rgba(20,18,14,0.25)';
+    c.fillRect(37, 5, 1, S - 10);
   });
 
   // 5: Cobblestone (classic interlocking irregular Minecraft cobblestone with highlights & mortar!)
@@ -247,24 +260,33 @@ export function createBlockAtlas() {
     }
   });
 
-  // 7: Smooth Architectural Stone / Concrete Blocks (clean modern Minecraft stone-brick concrete!)
+  // 7: Smooth Architectural Stone / Concrete Blocks (weathered urban concrete with rain streaks & form ties)
   drawTile(ctx, 7, (c, r, S) => {
-    fillGrainTile(c, r, 0x9ea2a6, 8, 8, 2);
+    fillGrainTile(c, r, 0x9aa0a6, 9, 10, 2);
+    // Subtle vertical rain weathering streaks
+    for (let i = 0; i < 12; i++) {
+      c.fillStyle = 'rgba(46,52,56,0.12)';
+      c.fillRect(Math.floor(r() * (S - 3)), 2, 2 + Math.floor(r() * 3), 14 + Math.floor(r() * 32));
+    }
     // Clean beveled architectural panels
-    c.fillStyle = '#6c7075';
+    c.fillStyle = '#656a70';
     c.fillRect(0, 0, S, 2);
     c.fillRect(0, 31, S, 2);
     c.fillRect(0, 0, 2, 32);
     c.fillRect(32, 32, 2, 32);
-    // Crisp top highlights
-    c.fillStyle = 'rgba(255,255,255,0.26)';
+    // Crisp top highlights & bottom shadow lip
+    c.fillStyle = 'rgba(255,255,255,0.28)';
     c.fillRect(2, 2, S - 4, 2);
     c.fillRect(2, 33, S - 4, 2);
+    c.fillStyle = 'rgba(24,28,32,0.18)';
+    c.fillRect(0, 29, S, 2);
+    c.fillRect(0, S - 2, S, 2);
+    drawCrack(c, 42, 6, 8, r, 'rgba(38,42,46,0.42)', 1);
     // Architectural form-tie rivets
     for (const [rx, ry] of [[8, 15], [52, 15], [16, 47], [46, 47]]) {
-      c.fillStyle = '#696d72';
+      c.fillStyle = '#5d6268';
       c.fillRect(rx, ry, 3, 3);
-      c.fillStyle = 'rgba(255,255,255,0.22)';
+      c.fillStyle = 'rgba(255,255,255,0.25)';
       c.fillRect(rx, ry + 3, 3, 1);
     }
   });
@@ -747,15 +769,22 @@ export function createBlockAtlas() {
     }
   });
 
-  // 34: Warm Residential Stucco / Plaster Wall (distinct cottage & clinic facade)
+  // 34: Warm Residential Stucco / Plaster Wall (textured Mediterranean plaster with cracks & trim)
   drawTile(ctx, 34, (c, r, S) => {
-    fillGrainTile(c, r, 0xcabca3, 9, 10, 3);
-    c.fillStyle = 'rgba(120,104,84,0.22)';
-    for (let i = 0; i < 18; i++) {
-      c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 6 + Math.floor(r() * 10), 2);
+    fillGrainTile(c, r, 0xcabca3, 10, 12, 3);
+    c.fillStyle = 'rgba(120,104,84,0.24)';
+    for (let i = 0; i < 24; i++) {
+      c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 6 + Math.floor(r() * 12), 2);
     }
-    c.fillStyle = '#998b74';
-    c.fillRect(0, S - 4, S, 4);
+    // Exposed brick peeking through chipped plaster patch
+    c.fillStyle = '#8b4636';
+    c.fillRect(10, 40, 10, 6);
+    c.fillRect(15, 47, 8, 5);
+    drawCrack(c, 44, 12, 10, r, 'rgba(92,78,60,0.45)', 1);
+    c.fillStyle = '#92836c';
+    c.fillRect(0, S - 5, S, 5);
+    c.fillStyle = 'rgba(255,248,232,0.22)';
+    c.fillRect(0, 0, S, 2);
   });
 
   // 35: Hanging Jungle Vines (transparent lush hanging ivy strands!)
@@ -860,15 +889,19 @@ export function createBlockAtlas() {
   // 40: Lush Jungle Bush & Tall Grass (vibrant emerald ferns!)
   drawTile(ctx, 40, (c, r, S) => {
     c.clearRect(0, 0, S, S);
-    for (let i = 0; i < 42; i++) {
-      const bx = 4 + Math.floor(r() * (S - 10));
-      const bh = 16 + Math.floor(r() * 40);
+    for (let i = 0; i < 48; i++) {
+      const bx = 3 + Math.floor(r() * (S - 8));
+      const bh = 16 + Math.floor(r() * 44);
       const bw = 3 + Math.floor(r() * 4);
-      c.fillStyle = r() < 0.35 ? '#2d6320' : r() < 0.75 ? '#4c9430' : '#74bf46';
+      c.fillStyle = r() < 0.35 ? '#295d1d' : r() < 0.72 ? '#49932e' : '#74bf46';
       c.fillRect(bx, S - bh, bw, bh);
-      if (r() < 0.4) {
-        c.fillStyle = '#97db5c';
+      if (r() < 0.45) {
+        c.fillStyle = '#9ce060';
         c.fillRect(bx, S - bh, bw, 4);
+      }
+      if (r() < 0.14) {
+        c.fillStyle = '#e0d26c';
+        c.fillRect(bx + 1, S - bh + 4, 2, 2);
       }
     }
   });
@@ -876,6 +909,134 @@ export function createBlockAtlas() {
   drawTile(ctx, MODEL_ATLAS_TILE, (c, _rand, size) => {
     c.fillStyle = '#ffffff';
     c.fillRect(0, 0, size, size);
+  });
+
+  // 42: Police Station Facade (slate-blue ashlar masonry + crisp precinct trim band!)
+  drawTile(ctx, 42, (c, r, S) => {
+    fillGrainTile(c, r, 0x415872, 9, 9, 2);
+    // Ashlar stone joints
+    c.fillStyle = '#28384a';
+    for (let y = 0; y < S; y += 16) {
+      c.fillRect(0, y, S, 2);
+      const shift = ((y / 16) % 2) * 16;
+      for (let x = shift; x < S; x += 32) c.fillRect(x, y, 2, 16);
+      c.fillStyle = 'rgba(190,218,245,0.18)';
+      c.fillRect(0, y + 2, S, 2);
+      c.fillStyle = '#28384a';
+    }
+    // Iconic horizontal white & navy precinct accent stripe across mid-band
+    c.fillStyle = '#d8e1ea';
+    c.fillRect(0, 26, S, 4);
+    c.fillStyle = '#1f3f70';
+    c.fillRect(0, 30, S, 6);
+    c.fillStyle = '#d8e1ea';
+    c.fillRect(0, 36, S, 2);
+    // Weathered grime flecks
+    for (let i = 0; i < 24; i++) {
+      c.fillStyle = 'rgba(20,28,36,0.22)';
+      c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 3, 2);
+    }
+  });
+
+  // 43: Hospital Architectural Paneling (clean weathered off-white clinical cladding + seams!)
+  drawTile(ctx, 43, (c, r, S) => {
+    fillGrainTile(c, r, 0xd8dcd6, 7, 7, 2);
+    // Architectural cladding grid
+    c.fillStyle = '#9aa4a0';
+    c.fillRect(0, 0, S, 2);
+    c.fillRect(0, 31, S, 2);
+    c.fillRect(0, 0, 2, S);
+    c.fillRect(31, 0, 2, S);
+    c.fillStyle = 'rgba(255,255,255,0.45)';
+    c.fillRect(2, 2, S - 4, 2);
+    c.fillRect(2, 33, S - 4, 2);
+    // Subtle mint-teal hospital lower trim line
+    c.fillStyle = '#5c918e';
+    c.fillRect(0, 56, S, 4);
+    // Subtle weathering rain streaks
+    for (let i = 0; i < 10; i++) {
+      c.fillStyle = 'rgba(84,96,92,0.14)';
+      c.fillRect(4 + Math.floor(r() * (S - 8)), 2, 2, 12 + Math.floor(r() * 24));
+    }
+  });
+
+  // 44: Structural Steel I-Beam Girder (riveted dark structural steel with light rust!)
+  drawTile(ctx, 44, (c, r, S) => {
+    fillGrainTile(c, r, 0x454d56, 10, 9, 2);
+    // Recessed vertical center web channel
+    c.fillStyle = '#2d333a';
+    c.fillRect(16, 0, 32, S);
+    c.fillStyle = '#22272d';
+    c.fillRect(16, 0, 4, S);
+    c.fillStyle = 'rgba(200,215,230,0.16)';
+    c.fillRect(44, 0, 3, S);
+    // Outer raised steel flanges + horizontal cross stiffener
+    c.fillStyle = '#5d6772';
+    c.fillRect(0, 0, 14, S);
+    c.fillRect(50, 0, 14, S);
+    c.fillRect(14, 28, 36, 8);
+    c.fillStyle = 'rgba(255,255,255,0.22)';
+    c.fillRect(2, 0, 3, S);
+    c.fillRect(52, 0, 3, S);
+    c.fillRect(14, 28, 36, 2);
+    // Rivets along flanges
+    for (let ry = 6; ry < S; ry += 12) {
+      for (const rx of [6, 56]) {
+        c.fillStyle = '#24292e';
+        c.fillRect(rx - 1, ry - 1, 5, 5);
+        c.fillStyle = '#b4c0cc';
+        c.fillRect(rx, ry, 3, 3);
+      }
+    }
+    // Weathered rust patches
+    for (let i = 0; i < 20; i++) {
+      c.fillStyle = shadeRgb(0x964b26, Math.floor((r() - 0.5) * 26));
+      c.fillRect(Math.floor(r() * (S - 5)), Math.floor(r() * (S - 4)), 5, 3);
+    }
+  });
+
+  // 45: Retro Fuel Pump Face (service-station crimson housing + cream price dial!)
+  drawTile(ctx, 45, (c, r, S) => {
+    fillGrainTile(c, r, 0xb8352a, 9, 8, 2);
+    c.fillStyle = '#7e2018';
+    c.fillRect(0, 0, S, 4);
+    c.fillRect(0, S - 6, S, 6);
+    c.fillStyle = '#e8dfd0';
+    c.fillRect(10, 10, S - 20, 22);
+    c.fillStyle = '#202428';
+    c.fillRect(14, 15, S - 28, 10);
+    c.fillStyle = '#d6e3cc';
+    for (let dx = 17; dx <= 43; dx += 6) c.fillRect(dx, 17, 4, 6);
+    c.fillStyle = '#cfd6de';
+    c.fillRect(8, 38, S - 16, 4);
+    c.fillStyle = '#e8dfd0';
+    c.fillRect(18, 46, S - 36, 10);
+  });
+
+  // 46: Skyscraper Curtain-Wall Dark Tinted Glass (sleek modern teal-navy reflection + anodized frame!)
+  drawTile(ctx, 46, (c, r, S) => {
+    fillGrainTile(c, r, 0x2b5566, 6, 7, 4);
+    // Anodized aluminum outer curtain-wall mullions
+    c.fillStyle = '#1f2830';
+    c.fillRect(0, 0, S, 4);
+    c.fillRect(0, S - 4, S, 4);
+    c.fillRect(0, 0, 4, S);
+    c.fillRect(S - 4, 0, 4, S);
+    c.fillStyle = '#5c707d';
+    c.fillRect(4, 4, S - 8, 2);
+    c.fillRect(4, 4, 2, S - 8);
+    // Sleek diagonal skyscraper sky reflections
+    c.fillStyle = 'rgba(165, 225, 245, 0.34)';
+    for (let i = 0; i < 42; i += 2) {
+      c.fillRect(8 + i, 52 - i, 10, 2);
+    }
+    c.fillStyle = 'rgba(220, 245, 255, 0.45)';
+    for (let i = 0; i < 18; i += 2) {
+      c.fillRect(12 + i, 28 - i, 5, 2);
+    }
+    // Horizontal spandrel bar
+    c.fillStyle = 'rgba(20, 32, 40, 0.45)';
+    c.fillRect(4, 30, S - 8, 4);
   });
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1023,10 +1184,13 @@ export function createZombieTextures(variant = 'walker') {
   const shirt = makeTex((ctx, r, S) => {
     fillGrainTile(ctx, r, shirtBase, 12, 12, 2);
     if (isBrute) {
-      // Heavy Kevlar armor plates & ammo pouches
+      // Heavy Kevlar armor plates, MOLLE webbing & ammo pouches
       ctx.fillStyle = '#3b424d';
       ctx.fillRect(8, 10, 48, 42);
+      ctx.fillStyle = '#505a68';
+      ctx.fillRect(10, 12, 44, 4);
       ctx.fillStyle = '#1b1f24';
+      for (let y = 18; y <= 44; y += 6) ctx.fillRect(10, y, 44, 2);
       ctx.fillRect(8, 28, 48, 4);
       ctx.fillRect(30, 10, 4, 42);
       ctx.fillStyle = '#d49d2a'; // warning shoulder stripes
@@ -1035,8 +1199,14 @@ export function createZombieTextures(variant = 'walker') {
       ctx.fillStyle = '#5c1818';
       ctx.fillRect(14, 14, 12, 10);
     } else {
-      ctx.fillStyle = 'rgba(0,0,0,0.12)';
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
       for (let y = 0; y < S; y += 4) ctx.fillRect(0, y, S, 1);
+      // Jacket collar & central zipper seam
+      ctx.fillStyle = shadeRgb(shirtBase, -26);
+      ctx.fillRect(30, 10, 4, S - 10);
+      ctx.fillStyle = shadeRgb(shirtBase, 18);
+      ctx.fillRect(18, 0, 4, 14);
+      ctx.fillRect(42, 0, 4, 14);
       ctx.fillStyle = shadeRgb(skinBase, -10);
       ctx.fillRect(22, 0, 20, 10);
       ctx.fillStyle = '#4c1313';
@@ -1484,23 +1654,259 @@ export function createItemIcons(atlasCanvas) {
   icons.hiking_bag = makeBagIcon('#9c4c34', '#632e1e', '#3a342c', '#c26946');
   icons.military_bag = makeBagIcon('#4a5e3f', '#2e3b27', '#262b22', '#627852');
 
-  for (const [id, layers] of Object.entries({
-    revolver: [['#b5bec2',9,19,42,8],['#737e83',30,23,16,13],['#603c27',38,31,12,20]],
-    carbine: [['#7e5a37',11,36,44,9],['#434d55',6,30,42,6],['#6d777e',28,23,17,5],['#5a3826',46,33,11,18]],
-    machete: [['#acb6b8',15,12,29,12],['#838e90',23,20,21,22],['#553722',37,39,11,16]],
-    bat: [['#93663e',24,8,16,32],['#65482d',28,34,9,21],['#bec5c6',16,14,28,3],['#bec5c6',21,23,25,3]],
-    jerky: [['#65382a',15,18,33,30],['#9f573a',15,20,29,7],['#c3855b',17,42,14,4]],
-    berries: [['#688567',25,13,21,7],['#9f4f72',15,24,19,18],['#60395f',28,31,20,17],['#d78394',18,25,9,5]],
-    coffee: [['#67757b',23,9,20,12],['#974f37',20,19,26,34],['#cdbf9e',20,32,26,6]],
-    fuel_can: [['#a53e2f',13,20,39,35],['#b65e3f',18,10,23,13],['#394044',39,15,11,6],['#df835c',26,26,7,20]],
-  })) {
-    icons[id] = makeIcon(ctx => {
-      for (const [color,x,y,w,h] of layers) {
-        ctx.fillStyle = color;
-        ctx.fillRect(x,y,w,h);
+  // Revolver .357 (64x64 HD pixel art: chrome barrel, fluted cylinder, walnut grip!)
+  icons.revolver = makeIcon((c) => {
+    // Walnut wooden handle
+    c.fillStyle = '#5e361c';
+    c.fillRect(39, 32, 13, 21);
+    c.fillStyle = '#874f2b';
+    c.fillRect(41, 34, 8, 17);
+    c.fillStyle = '#3f2210';
+    c.fillRect(39, 49, 13, 4);
+    // Steel frame & trigger guard
+    c.fillStyle = '#5a636c';
+    c.fillRect(24, 22, 22, 14);
+    c.fillStyle = '#2d3238';
+    c.fillRect(27, 35, 11, 8);
+    c.fillStyle = '#14171a';
+    c.fillRect(29, 36, 7, 5);
+    // Fluted 6-shot cylinder
+    c.fillStyle = '#8d97a1';
+    c.fillRect(26, 21, 14, 13);
+    c.fillStyle = '#474f57';
+    c.fillRect(28, 24, 10, 2);
+    c.fillRect(28, 29, 10, 2);
+    c.fillStyle = '#d3dce3';
+    c.fillRect(27, 21, 12, 3);
+    // Long chrome barrel + rib + front sight
+    c.fillStyle = '#737d87';
+    c.fillRect(6, 17, 36, 9);
+    c.fillStyle = '#cdd6df';
+    c.fillRect(6, 17, 36, 4);
+    c.fillStyle = '#eef4fa';
+    c.fillRect(8, 18, 30, 2);
+    c.fillStyle = '#2c3138';
+    c.fillRect(8, 13, 5, 4); // front sight
+    c.fillRect(43, 18, 5, 5); // hammer
+  });
+
+  // Scoped Carbine Rifle (64x64 HD pixel art!)
+  icons.carbine = makeIcon((c) => {
+    // Hunting walnut stock & forestock
+    c.fillStyle = '#6c4223';
+    c.fillRect(36, 33, 24, 11);
+    c.fillRect(48, 38, 12, 12);
+    c.fillStyle = '#915c34';
+    c.fillRect(36, 33, 22, 4);
+    c.fillRect(14, 32, 24, 7);
+    // Blued steel barrel & receiver
+    c.fillStyle = '#30363e';
+    c.fillRect(4, 27, 42, 6);
+    c.fillStyle = '#68727e';
+    c.fillRect(4, 27, 40, 2);
+    // Optical rifle scope & rings
+    c.fillStyle = '#20242a';
+    c.fillRect(22, 16, 20, 7);
+    c.fillStyle = '#4e5864';
+    c.fillRect(23, 17, 18, 2);
+    c.fillStyle = '#6ec2e6';
+    c.fillRect(21, 17, 2, 5); // scope lens glint
+    c.fillStyle = '#1b1e23';
+    c.fillRect(26, 23, 3, 4);
+    c.fillRect(36, 23, 3, 4);
+    // Bolt handle & trigger guard
+    c.fillStyle = '#b9c4cf';
+    c.fillRect(37, 30, 4, 6);
+    c.fillStyle = '#23272d';
+    c.fillRect(35, 38, 9, 5);
+  });
+
+  // Machete (64x64 HD curved jungle blade!)
+  icons.machete = makeIcon((c) => {
+    // Wrapped leather grip & guard
+    for (let i = 0; i < 16; i += 2) {
+      c.fillStyle = i % 4 === 0 ? '#5c3921' : '#3d2413';
+      c.fillRect(42 + Math.floor(i * 0.7), 40 + Math.floor(i * 0.7), 8, 8);
+    }
+    c.fillStyle = '#333840';
+    c.fillRect(36, 34, 12, 6);
+    // Broad curved steel machete blade
+    for (let i = 0; i < 32; i += 2) {
+      const w = 12 + Math.floor(i * 0.25);
+      c.fillStyle = '#8c96a0';
+      c.fillRect(36 - i, 32 - i, w, 9);
+      c.fillStyle = '#dbe4ec';
+      c.fillRect(36 - i, 30 - i, w - 2, 4);
+      c.fillStyle = '#ffffff';
+      c.fillRect(36 - i, 30 - i, 4, 2);
+    }
+    // Spine fuller groove
+    c.fillStyle = '#5b646e';
+    for (let i = 4; i < 24; i += 2) c.fillRect(38 - i, 36 - i, 4, 3);
+  });
+
+  // Spiked Baseball Bat (64x64 HD!)
+  icons.bat = makeIcon((c) => {
+    for (let i = 0; i < 42; i += 2) {
+      const thick = i < 16 ? 7 : 7 + Math.floor((i - 16) * 0.35);
+      c.fillStyle = i < 14 ? '#282b30' : '#9c6c3e';
+      c.fillRect(10 + i, 50 - i - Math.floor(thick * 0.4), thick, thick);
+      if (i >= 14) {
+        c.fillStyle = '#c4925e';
+        c.fillRect(10 + i, 50 - i - Math.floor(thick * 0.4), thick, 2);
       }
-    });
-  }
+    }
+    // Steel spikes / barbed wire bands around bat barrel
+    c.fillStyle = '#dce4ec';
+    for (const [sx, sy] of [[34, 14], [42, 10], [48, 22], [38, 28], [46, 14]]) {
+      c.fillRect(sx, sy, 8, 3);
+      c.fillRect(sx + 2, sy - 3, 3, 9);
+    }
+    c.fillStyle = '#75808a';
+    c.fillRect(34, 20, 18, 3);
+    c.fillRect(39, 14, 16, 3);
+  });
+
+  // Smoked Jerky Strips (64x64 HD!)
+  icons.jerky = makeIcon((c) => {
+    const strips = [[12, 16, 14, 36], [26, 12, 14, 40], [40, 18, 12, 34]];
+    for (const [x, y, w, h] of strips) {
+      c.fillStyle = '#5c281c';
+      c.fillRect(x, y, w, h);
+      c.fillStyle = '#8f3f29';
+      c.fillRect(x + 2, y + 2, w - 4, h - 4);
+      c.fillStyle = '#c46f49';
+      c.fillRect(x + 3, y + 4, 3, h - 10);
+      c.fillStyle = '#e8b689';
+      c.fillRect(x + 4, y + 8, 2, 6);
+      c.fillRect(x + 6, y + 22, 3, 4);
+    }
+  });
+
+  // Wild Forest Berries (64x64 HD!)
+  icons.berries = makeIcon((c) => {
+    // Emerald twig & leaves
+    c.fillStyle = '#396e26';
+    c.fillRect(28, 10, 4, 14);
+    c.fillStyle = '#58a336';
+    c.fillRect(14, 12, 16, 10);
+    c.fillRect(32, 10, 18, 10);
+    c.fillStyle = '#83cc52';
+    c.fillRect(16, 14, 10, 3);
+    c.fillRect(34, 12, 12, 3);
+    // Glossy berry cluster
+    for (const [bx, by, col, hi] of [
+      [14, 24, '#7d204b', '#d96c9e'],
+      [30, 22, '#5c2569', '#b570c7'],
+      [22, 34, '#9c2550', '#f082ab'],
+      [36, 34, '#6e1e52', '#cf6ba8'],
+    ]) {
+      c.fillStyle = '#330c20';
+      c.fillRect(bx - 1, by - 1, 16, 16);
+      c.fillStyle = col;
+      c.fillRect(bx, by, 14, 14);
+      c.fillStyle = hi;
+      c.fillRect(bx + 3, by + 3, 4, 4);
+    }
+  });
+
+  // Hot Coffee Thermos (64x64 HD!)
+  icons.coffee = makeIcon((c) => {
+    // Steam wisps
+    c.fillStyle = 'rgba(255,255,255,0.75)';
+    c.fillRect(24, 4, 3, 8);
+    c.fillRect(36, 6, 3, 7);
+    // Steel cup lid
+    c.fillStyle = '#6f7c85';
+    c.fillRect(20, 14, 24, 10);
+    c.fillStyle = '#b4c0c9';
+    c.fillRect(22, 15, 8, 8);
+    // Insulated copper-red body + label band
+    c.fillStyle = '#7d3924';
+    c.fillRect(17, 24, 30, 32);
+    c.fillStyle = '#a64f33';
+    c.fillRect(19, 24, 12, 32);
+    c.fillStyle = '#dfd2b4';
+    c.fillRect(17, 34, 30, 10);
+    c.fillStyle = '#4a291a';
+    c.fillRect(25, 37, 14, 4);
+  });
+
+  // Fuel Jerrycan (64x64 HD red steel can with embossed X & yellow nozzle!)
+  icons.fuel_can = makeIcon((c) => {
+    // Top handle & yellow spout
+    c.fillStyle = '#85241b';
+    c.fillRect(16, 10, 24, 10);
+    c.fillStyle = '#181a1c';
+    c.fillRect(20, 14, 14, 6);
+    c.fillStyle = '#e6b836';
+    c.fillRect(40, 10, 11, 10);
+    c.fillStyle = '#b58a1c';
+    c.fillRect(42, 17, 9, 4);
+    // Main crimson steel body
+    c.fillStyle = '#b83226';
+    c.fillRect(12, 20, 40, 36);
+    c.fillStyle = '#d94d3d';
+    c.fillRect(14, 22, 12, 32);
+    c.fillStyle = '#7d1e17';
+    c.fillRect(12, 52, 40, 4);
+    // Embossed Jerrycan X rib
+    c.fillStyle = '#8c2219';
+    for (let i = 0; i < 20; i += 2) {
+      c.fillRect(20 + i, 27 + i, 5, 4);
+      c.fillRect(40 - i, 27 + i, 5, 4);
+    }
+    c.fillStyle = '#e88b72';
+    for (let i = 0; i < 18; i += 2) {
+      c.fillRect(20 + i, 26 + i, 3, 2);
+    }
+  });
+
+  // Charcoal (64x64 HD faceted charcoal lumps with warm ember glint!)
+  icons.charcoal = makeIcon((c) => {
+    c.fillStyle = '#181a1d';
+    c.fillRect(10, 24, 28, 28);
+    c.fillRect(28, 16, 26, 30);
+    c.fillStyle = '#2b2f35';
+    c.fillRect(12, 26, 22, 22);
+    c.fillRect(30, 18, 20, 24);
+    c.fillStyle = '#474d56';
+    c.fillRect(14, 26, 14, 6);
+    c.fillRect(32, 18, 14, 6);
+    c.fillStyle = '#e86820';
+    c.fillRect(22, 34, 6, 5);
+    c.fillStyle = '#ffbe44';
+    c.fillRect(24, 35, 3, 3);
+  });
+
+  // Auto Repair Kit (64x64 HD red steel mechanic toolbox with wrench!)
+  icons.repair_kit = makeIcon((c) => {
+    // Handle
+    c.fillStyle = '#7a848e';
+    c.fillRect(22, 10, 20, 8);
+    c.fillStyle = '#181a1c';
+    c.fillRect(26, 14, 12, 4);
+    // Red steel toolbox
+    c.fillStyle = '#9e2922';
+    c.fillRect(8, 18, 48, 36);
+    c.fillStyle = '#cc3e33';
+    c.fillRect(10, 20, 44, 12);
+    c.fillStyle = '#6b1914';
+    c.fillRect(8, 31, 48, 3);
+    // Brass latches
+    c.fillStyle = '#ebbf49';
+    c.fillRect(18, 28, 6, 8);
+    c.fillRect(40, 28, 6, 8);
+    // Silver wrench emblem
+    c.fillStyle = '#d5dfe8';
+    c.fillRect(22, 39, 20, 6);
+    c.fillRect(18, 37, 7, 10);
+    c.fillRect(39, 37, 7, 10);
+    c.fillStyle = '#9e2922';
+    c.fillRect(18, 40, 4, 4);
+    c.fillRect(42, 40, 4, 4);
+  });
+
   return icons;
 }
 

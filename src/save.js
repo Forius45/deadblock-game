@@ -1,14 +1,19 @@
 const SAVE_KEY = 'deadblock_survival_save_v1';
 const SETTINGS_KEY = 'deadblock_survival_settings_v1';
 
+const VALID_FPS_LIMITS = new Set([0, 60, 90, 120, 144, 165, 240]);
+
 export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const fpsLimit = VALID_FPS_LIMITS.has(parsed.fpsLimit) ? parsed.fpsLimit : 0;
       return {
         sensitivity: typeof parsed.sensitivity === 'number' ? parsed.sensitivity : 1.0,
         volume: typeof parsed.volume === 'number' ? parsed.volume : 0.65,
+        fpsLimit,
+        showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : true,
         turnUrl: typeof parsed.turnUrl === 'string' ? parsed.turnUrl : '',
         turnUser: typeof parsed.turnUser === 'string' ? parsed.turnUser : '',
         turnKey: typeof parsed.turnKey === 'string' ? parsed.turnKey : '',
@@ -17,7 +22,7 @@ export function loadSettings() {
   } catch {
     // ignore storage errors
   }
-  return { sensitivity: 1.0, volume: 0.65, turnUrl: '', turnUser: '', turnKey: '' };
+  return { sensitivity: 1.0, volume: 0.65, fpsLimit: 0, showFps: true, turnUrl: '', turnUser: '', turnKey: '' };
 }
 
 export function saveSettings(settings) {

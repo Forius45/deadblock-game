@@ -6,7 +6,7 @@ import { handleMultiplayer } from '../multiplayer-server.mjs';
 import { BLOCK } from '../src/constants.js';
 import { RoomService } from '../src/room-service.js';
 import { remoteRequests, servePeer } from '../src/peer-room.js';
-import { createShortCode, formatShortCode, normalizeShortCode } from '../src/internet-room.js';
+import { createShortCode, formatShortCode, normalizeShortCode, buildIceServers, channelFor, DEFAULT_STUN_SERVERS } from '../src/internet-room.js';
 
 test('two clients share a room seed, block edits and server clock', async () => {
   const server = http.createServer((req, res) => handleMultiplayer(req, res, req.url));
@@ -87,4 +87,55 @@ test('servePeer and remoteRequests synchronize join, block edits, and leave over
 
   await request('leave', { token: joined.token });
   assert.equal(service.rooms.get(hostInfo.code).players.size, 1);
+});
+
+test('internet multiplayer builds verified STUN/TURN servers, handles PeerJS NotOpenYet race, and separates spawn offsets', async () => {
+  const servers = buildIceServers({
+    urls: 'turn:relay.example.com:3478?transport=udp, turns:relay.example.com:5349?transport=tcp',
+    username: 'u1',
+    credential: 'p1',
+  });
+  assert.equal(servers.length, DEFAULT_STUN_SERVERS.length + 2);
+  assert.ok(servers.some(s => s.urls === 'stun:global.stun.twilio.com:3478'));
+  const turns = servers.filter(s => typeof s.urls === 'string' && s.urls.startsWith('turn'));
+  assert.deepEqual(turns.map(t => t.urls), ['turn:relay.example.com:3478?transport=udp', 'turns:relay.example.com:5349?transport=tcp']);
+  assert.equal(turns[0].username, 'u1');
+  assert.equal(turns[0].credential, 'p1');
+
+  // Simulate PeerJS DataConnection race: open=false initially, then open event fires later
+  const listeners = new Map();
+  const sent = [];
+  const fakeConn = {
+    open: false,
+    dataChannel: { readyState: 'connecting', send: (d) => sent.push('dc:' + d) },
+    on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+    emit(ev, ...args) { for (const fn of listeners.get(ev) || []) fn(...args); },
+    send(d) {
+      if (!this.open) {
+        this.emit('error', { type: 'not-open-yet', message: 'Connection is not open' });
+        return;
+      }
+      sent.push('conn:' + d);
+    },
+    close() {},
+  };
+  const ch = channelFor(fakeConn);
+  ch.send('hello-before-open');
+  assert.equal(sent.length, 0);
+  // Transient not-open-yet error must NOT close the channel!
+  let closed = false;
+  ch.addEventListener('close', () => { closed = true; });
+  fakeConn.emit('error', { type: 'not-open-yet' });
+  assert.equal(closed, false);
+  // Once open fires, queued payload flushes automatically
+  fakeConn.open = true;
+  fakeConn.emit('open');
+  assert.deepEqual(sent, ['conn:hello-before-open']);
+
+  // RoomService gives host and guests distinct spawn coordinates so avatars are immediately visible!
+  const svc = new RoomService(2);
+  const host = svc.request('create', { name: 'Хост' });
+  const guest = svc.request('join', { code: host.code, name: 'Гость' });
+  assert.ok(host.spawn && guest.spawn);
+  assert.ok(Math.hypot(host.spawn.x - guest.spawn.x, host.spawn.z - guest.spawn.z) >= 1.5);
 });

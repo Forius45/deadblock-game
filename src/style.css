@@ -1185,3 +1185,310 @@ html, body {
 .radio-code { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 #host-short-code { color: #f0c254; font-size: clamp(14px, 3vw, 21px); letter-spacing: .15em; user-select: text; }
 #host-online[hidden], #host-local[hidden] { display: none; }
+
+/* High-Hz FPS Settings & HUD Badge */
+#hud-fps {
+  color: #8ee89a;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.setting-select {
+  width: 100%;
+  padding: 8px 10px;
+  background: #27231f;
+  color: #f2ece2;
+  border: 2px solid #6b6154;
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.setting-select:focus-visible {
+  outline: 2px solid #f0c254;
+}
+.setting-check label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.setting-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #d66838;
+  cursor: pointer;
+}
+
+/* Dedicated Furnace & Workbench Modals */
+.station-panel {
+  width: min(96vw, 940px);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+.furnace-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.furnace-chamber {
+  background: #171412;
+  border: 2px solid #594b3e;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+}
+.furnace-schematic {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  background: radial-gradient(circle at 35% 55%, rgba(235, 110, 32, 0.14), rgba(14, 12, 10, 0.95));
+  border: 2px solid #4a3d31;
+}
+.furnace-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.furnace-slot-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.furnace-slot-label {
+  font-size: 11px;
+  color: #c8bda8;
+  font-weight: bold;
+}
+.station-slot {
+  width: 60px !important;
+  height: 60px !important;
+  background: #25201c;
+  border: 2px solid #6b5b49;
+}
+.station-slot img {
+  width: 42px;
+  height: 42px;
+}
+.output-slot {
+  border-color: #d69c3c;
+  background: #2e2519;
+}
+.furnace-flame-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 90px;
+}
+.furnace-flame-bar {
+  width: 100%;
+  height: 12px;
+  background: #221a16;
+  border: 1px solid #5e4432;
+  overflow: hidden;
+}
+.furnace-flame-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #d94116, #ff9922, #ffe36b);
+  transition: width 0.08s linear;
+}
+.furnace-sub {
+  font-size: 10.5px;
+  color: #e0b984;
+  text-align: center;
+}
+.furnace-arrow-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.furnace-progress-track {
+  width: 100%;
+  height: 16px;
+  background: #201c19;
+  border: 2px solid #5a4e42;
+  overflow: hidden;
+}
+.furnace-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #c96828, #f5c342);
+  transition: width 0.08s linear;
+}
+.furnace-recipe-label {
+  font-size: 12px;
+  color: #f0dfc2;
+  text-align: center;
+}
+.furnace-recipes-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+.furnace-recipe-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #241f1b;
+  border: 1px solid #4a4037;
+  font-size: 12px;
+}
+.furnace-recipe-chip-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.furnace-recipe-chip img {
+  width: 24px;
+  height: 24px;
+  image-rendering: pixelated;
+}
+.furnace-mode-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.station-player-grid {
+  grid-template-columns: repeat(6, minmax(0, 50px));
+  max-height: 310px;
+  overflow-y: auto;
+}
+
+/* Workbench Modal */
+.wb-categories {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.wb-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 16px;
+}
+.wb-recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 410px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.wb-recipe-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: #25211d;
+  border: 2px solid #474038;
+  color: #f0e6d2;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-recipe-item:hover {
+  background: #302a24;
+  border-color: #8f7a5b;
+}
+.wb-recipe-item.selected {
+  background: #3a3023;
+  border-color: #f0c254;
+}
+.wb-recipe-item.craftable .wb-badge {
+  color: #7ae06c;
+}
+.wb-recipe-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wb-recipe-item img {
+  width: 30px;
+  height: 30px;
+  image-rendering: pixelated;
+  background: #171412;
+  border: 1px solid #4d453b;
+  padding: 2px;
+}
+.wb-badge {
+  font-size: 11px;
+  color: #a89f91;
+  white-space: nowrap;
+}
+.wb-detail {
+  background: #171412;
+  border: 2px solid #594e40;
+  padding: 14px;
+  min-height: 215px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wb-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wb-detail-head img {
+  width: 54px;
+  height: 54px;
+  image-rendering: pixelated;
+  background: #26211d;
+  border: 2px solid #75654e;
+  padding: 4px;
+}
+.wb-detail-title {
+  font-size: 17px;
+  font-weight: bold;
+  color: #f5cf72;
+}
+.wb-detail-desc {
+  font-size: 12px;
+  color: #c8bda8;
+  margin-top: 3px;
+}
+.wb-ingredients {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wb-ing-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: #24201c;
+  border: 1px solid #52493f;
+  font-size: 12px;
+}
+.wb-ing-card.ok { border-color: #4f9e48; color: #96f088; }
+.wb-ing-card.missing { border-color: #a8423a; color: #f08880; }
+.wb-ing-card img {
+  width: 24px;
+  height: 24px;
+  image-rendering: pixelated;
+}
+.wb-craft-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+.wb-player-grid {
+  grid-template-columns: repeat(9, minmax(0, 42px));
+  max-height: 150px;
+  overflow-y: auto;
+}
+@media (max-width: 860px) {
+  .furnace-body, .wb-body { grid-template-columns: 1fr; }
+}

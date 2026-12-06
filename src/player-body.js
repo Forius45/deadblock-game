@@ -18,6 +18,8 @@ export function obstacleTop(world, x, y, z) {
           surface -= 0.5;
         } else if (info.isBed) {
           surface = by + 0.56;
+        } else if (info.wreckHeight) {
+          surface = by + info.wreckHeight;
         }
         if (surface > y) top = Math.max(top, surface);
       }

@@ -6,6 +6,14 @@ import { findZombieRoute } from './zombie-navigation.js';
 
 const PLAYER_LIMIT = 6;
 const EDIT_LIMIT = 12000;
+const SPAWN_OFFSETS = [
+  [8.5, 8.5],
+  [6.5, 8.5],
+  [10.5, 8.5],
+  [8.5, 6.5],
+  [8.5, 10.5],
+  [6.5, 10.5],
+];
 
 function randomInt(min, max) {
   if (max === undefined) { max = min; min = 0; }
@@ -50,7 +58,7 @@ function advanceRoom(room, now) {
     room.weather = room.weather === 'clear' ? hazards[randomInt(hazards.length)] : 'clear';
     room.weatherEnds = now + (room.weather === 'clear' ? randomInt(450,631) : randomInt(50,81)) * 1000;
   }
-  for (const [token, player] of room.players) if (now - player.seen > 25000) room.players.delete(token);
+  for (const [token, player] of room.players) if (now - player.seen > 45000) room.players.delete(token);
   const players = [...room.players.values()].filter(player => player.alive);
   const { world, zombies } = room;
   if (now >= room.pruneAt) {
@@ -131,25 +139,29 @@ function newRoom(rooms) {
 }
 
 function view(player) {
-  const { id, name, x, y, z, yaw, face, crouch, moving, held, backpack, alive } = player;
-  return { id, name, x, y, z, yaw, face, crouch, moving, held, backpack, alive };
+  const { id, name, x, y, z, yaw, face, crouch, moving, driving, held, backpack, alive } = player;
+  return { id, name, x, y, z, yaw, face, crouch, moving, driving: Boolean(driving), held, backpack, alive };
 }
 
 function join(room, name) {
   const id = randomHex(16);
   const token = randomHex(16);
-  const player = { id, name };
+  const slot = room.nextSlot = ((room.nextSlot ?? -1) + 1) % SPAWN_OFFSETS.length;
+  const player = { id, name, slot };
   room.players.set(token, player);
   return spawnPlayer(room, player, token);
 }
 
 function spawnPlayer(room, player, token) {
   const now = Date.now();
-  Object.assign(player, { x: 8.5, y: CITY_GROUND + 1, z: 8.5, yaw: 0, face: 0,
+  const [sx, sz] = SPAWN_OFFSETS[player.slot % SPAWN_OFFSETS.length] || SPAWN_OFFSETS[0];
+  const sy = CITY_GROUND + 1;
+  Object.assign(player, { x: sx, y: sy, z: sz, yaw: 0, face: 0, driving: false,
     alive: false, damage: 0, kills: 0, sequence: 0, seen: now, nextHit: 0, protectedUntil: now + 15000 });
   room.touched = now;
   nearbyChunks(room.world, player);
   return { code: room.code, id: player.id, token, seed: room.world.seed, version: CITY_GENERATOR_VERSION,
+    spawn: { x: sx, y: sy, z: sz },
     revision: room.revision, blocks: Object.fromEntries(room.world.modifiedBlocks) };
 }
 
@@ -163,6 +175,7 @@ function updatePlayer(room, player, body) {
     player.backpack = typeof state.backpack === 'string' ? state.backpack.slice(0, 32) : null;
     player.moving = Boolean(state.moving);
     player.crouch = Boolean(state.crouch);
+    player.driving = Boolean(state.driving);
     player.alive = state.alive !== false;
   }
   nearbyChunks(room.world, player);

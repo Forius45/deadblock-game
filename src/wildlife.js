@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { BLOCK, BLOCK_INFO } from './constants.js';
 import { CITY_GROUND } from './city.js';
-import { boxModel } from './model-geometry.js';
+import { boxModel, geometryFromModel, urbanModels } from './model-geometry.js';
 import { sound } from './audio.js';
 
 const animalMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const meshCache = new Map();
+
+function blenderOrFallback(name, fallbackFn) {
+  return urbanModels[name] ? geometryFromModel(urbanModels[name]) : fallbackFn();
+}
 
 function getAnimalParts(kind) {
   if (meshCache.has(kind)) return meshCache.get(kind);
@@ -16,38 +20,41 @@ function getAnimalParts(kind) {
     const belly = 0xcbb696;
     const dark = 0x2a231e;
     const antler = 0xd2be96;
-    const body = boxModel([
+    const body = blenderOrFallback(`${kind}_body`, () => boxModel([
       [0, 0.98, 0, 0.46, 0.44, 1.06, coat],
       [0, 0.80, 0, 0.40, 0.14, 0.92, belly],
-      [0, 1.04, -0.58, 0.16, 0.22, 0.14, 0xeee8dc], // white tail
-    ]);
-    const headParts = [
-      [0, 0.20, 0.08, 0.24, 0.46, 0.24, coat], // neck
-      [0, 0.44, 0.26, 0.26, 0.24, 0.40, coat], // head
-      [0, 0.39, 0.47, 0.16, 0.14, 0.14, 0x5c3c26], // muzzle
-      [0, 0.42, 0.54, 0.08, 0.06, 0.04, dark], // nose
-      [-0.14, 0.48, 0.30, 0.03, 0.06, 0.06, dark], // eyes
-      [0.14, 0.48, 0.30, 0.03, 0.06, 0.06, dark],
-      [-0.16, 0.58, 0.14, 0.12, 0.14, 0.06, coat], // ears
-      [0.16, 0.58, 0.14, 0.12, 0.14, 0.06, coat],
-    ];
-    if (stag) {
-      for (const side of [-1, 1]) {
-        headParts.push(
-          [side * 0.10, 0.68, 0.20, 0.05, 0.28, 0.05, antler],
-          [side * 0.22, 0.82, 0.22, 0.22, 0.05, 0.05, antler],
-          [side * 0.28, 0.94, 0.22, 0.05, 0.22, 0.05, antler],
-          [side * 0.16, 0.86, 0.30, 0.04, 0.14, 0.04, antler]
-        );
+      [0, 1.04, -0.58, 0.16, 0.22, 0.14, 0xeee8dc],
+    ]));
+    const head = blenderOrFallback(`${kind}_head`, () => {
+      const headParts = [
+        [0, 0.20, 0.08, 0.24, 0.46, 0.24, coat],
+        [0, 0.44, 0.26, 0.26, 0.24, 0.40, coat],
+        [0, 0.39, 0.47, 0.16, 0.14, 0.14, 0x5c3c26],
+        [0, 0.42, 0.54, 0.08, 0.06, 0.04, dark],
+        [-0.14, 0.48, 0.30, 0.03, 0.06, 0.06, dark],
+        [0.14, 0.48, 0.30, 0.03, 0.06, 0.06, dark],
+        [-0.16, 0.58, 0.14, 0.12, 0.14, 0.06, coat],
+        [0.16, 0.58, 0.14, 0.12, 0.14, 0.06, coat],
+      ];
+      if (stag) {
+        for (const side of [-1, 1]) {
+          headParts.push(
+            [side * 0.10, 0.68, 0.20, 0.05, 0.28, 0.05, antler],
+            [side * 0.22, 0.82, 0.22, 0.22, 0.05, 0.05, antler],
+            [side * 0.28, 0.94, 0.22, 0.05, 0.22, 0.05, antler],
+            [side * 0.16, 0.86, 0.30, 0.04, 0.14, 0.04, antler]
+          );
+        }
       }
-    }
-    const leg = boxModel([
+      return boxModel(headParts);
+    });
+    const leg = blenderOrFallback('deer_leg', () => boxModel([
       [0, -0.34, 0, 0.11, 0.68, 0.12, 0x6b452c],
       [0, -0.71, 0.01, 0.12, 0.10, 0.14, dark],
-    ]);
+    ]));
     spec = {
       body,
-      head: boxModel(headParts),
+      head,
       headOffset: [0, 1.12, 0.44],
       leg,
       legs: [
@@ -61,25 +68,25 @@ function getAnimalParts(kind) {
     const coat = 0x4b392c;
     const dark = 0x261e19;
     const tusk = 0xefe7cf;
-    const body = boxModel([
+    const body = blenderOrFallback('boar_body', () => boxModel([
       [0, 0.56, 0, 0.52, 0.46, 0.86, coat],
-      [0, 0.78, 0.04, 0.14, 0.08, 0.62, dark], // bristled ridge
-      [0, 0.54, -0.46, 0.08, 0.14, 0.10, dark], // tail
-    ]);
-    const head = boxModel([
+      [0, 0.78, 0.04, 0.14, 0.08, 0.62, dark],
+      [0, 0.54, -0.46, 0.08, 0.14, 0.10, dark],
+    ]));
+    const head = blenderOrFallback('boar_head', () => boxModel([
       [0, 0.0, 0.14, 0.38, 0.34, 0.34, coat],
-      [0, -0.05, 0.35, 0.24, 0.18, 0.16, 0x7b5c4d], // snout
-      [-0.14, -0.06, 0.36, 0.05, 0.16, 0.05, tusk], // tusks
+      [0, -0.05, 0.35, 0.24, 0.18, 0.16, 0x7b5c4d],
+      [-0.14, -0.06, 0.36, 0.05, 0.16, 0.05, tusk],
       [0.14, -0.06, 0.36, 0.05, 0.16, 0.05, tusk],
       [-0.18, 0.08, 0.22, 0.04, 0.06, 0.06, dark],
       [0.18, 0.08, 0.22, 0.04, 0.06, 0.06, dark],
       [-0.17, 0.20, 0.06, 0.10, 0.12, 0.06, coat],
       [0.17, 0.20, 0.06, 0.10, 0.12, 0.06, coat],
-    ]);
-    const leg = boxModel([
+    ]));
+    const leg = blenderOrFallback('boar_leg', () => boxModel([
       [0, -0.18, 0, 0.12, 0.34, 0.13, 0x3b2c22],
       [0, -0.37, 0, 0.13, 0.08, 0.14, dark],
-    ]);
+    ]));
     spec = {
       body,
       head,
@@ -97,18 +104,18 @@ function getAnimalParts(kind) {
     const fur = 0x9b8a77;
     const white = 0xf0ece2;
     const dark = 0x262220;
-    const body = boxModel([
+    const body = blenderOrFallback('rabbit_body', () => boxModel([
       [0, 0.22, 0, 0.26, 0.24, 0.38, fur],
-      [0, 0.22, -0.21, 0.12, 0.12, 0.10, white], // fluffy tail
-    ]);
-    const head = boxModel([
+      [0, 0.22, -0.21, 0.12, 0.12, 0.10, white],
+    ]));
+    const head = blenderOrFallback('rabbit_head', () => boxModel([
       [0, 0.08, 0.10, 0.20, 0.19, 0.22, fur],
-      [-0.06, 0.27, 0.05, 0.06, 0.22, 0.06, fur], // long ears
+      [-0.06, 0.27, 0.05, 0.06, 0.22, 0.06, fur],
       [0.06, 0.27, 0.05, 0.06, 0.22, 0.06, fur],
       [-0.10, 0.10, 0.14, 0.02, 0.05, 0.05, dark],
       [0.10, 0.10, 0.14, 0.02, 0.05, 0.05, dark],
-    ]);
-    const leg = boxModel([[0, -0.08, 0, 0.08, 0.16, 0.10, 0x7e6f5e]]);
+    ]));
+    const leg = blenderOrFallback('rabbit_leg', () => boxModel([[0, -0.08, 0, 0.08, 0.16, 0.10, 0x7e6f5e]]));
     spec = {
       body,
       head,
@@ -376,8 +383,9 @@ export class WildlifeManager {
         speed = a.grazing ? 0 : a.walkSpeed;
       }
 
-      a.vel.x *= Math.max(0, 1 - dt * 6);
-      a.vel.z *= Math.max(0, 1 - dt * 6);
+      const drag = Math.exp(-dt * 6);
+      a.vel.x *= drag;
+      a.vel.z *= drag;
 
       const vx = Math.sin(a.angle) * speed + a.vel.x;
       const vz = Math.cos(a.angle) * speed + a.vel.z;
@@ -414,7 +422,8 @@ export class WildlifeManager {
           pos.y = CITY_GROUND + 1 + Math.abs(Math.sin(a.walkPhase)) * 0.28;
         }
       } else {
-        for (const l of a.legs) l.rotation.x *= Math.max(0, 1 - dt * 8);
+        const legDecay = Math.exp(-dt * 8);
+        for (const l of a.legs) l.rotation.x *= legDecay;
         a.head.rotation.x = a.grazing ? 0.55 + Math.sin(performance.now() * 0.005) * 0.1 : 0;
         if (a.kind === 'rabbit') pos.y = CITY_GROUND + 1;
       }

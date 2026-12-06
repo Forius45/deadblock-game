@@ -351,3 +351,32 @@ test('street wrecks and trees leave a route north into the village', () => {
     assert.ok(!world.isSolid(7, 7, z) && !world.isSolid(7, 8, z), 'blocked northbound route at ' + z);
   }
 });
+
+test('v8 city generates new landmark buildings and full-scale 2-wide realistic wrecks with clean breakWreck', () => {
+  const { world } = city(42019);
+  for (let cx = -3; cx <= 4; cx++) for (let cz = -3; cz <= 4; cz++) world.generateChunkData(cx, cz);
+  const found = new Set();
+  for (const chunk of world.chunkData.values()) {
+    for (const b of chunk.blocks) found.add(b);
+  }
+  assert.ok(found.has(BLOCK.POLICE_TILE), 'v8 city should generate Police Station');
+  assert.ok(found.has(BLOCK.HOSPITAL_TILE), 'v8 city should generate Hospital / Fire Station trim');
+  assert.ok(found.has(BLOCK.STEEL_BEAM), 'v8 city should generate Steel Beams (Gas Station / Glass Tower / Water Tower)');
+  assert.ok(found.has(BLOCK.FUEL_PUMP), 'v8 city should generate Gas Station Fuel Pumps');
+  assert.ok(found.has(BLOCK.GLASS_DARK), 'v8 city should generate Overgrown Glass Skyscrapers');
+  assert.ok(found.has(BLOCK.WRECK_SIDE_LOW) && found.has(BLOCK.WRECK_SIDE_HIGH), 'v8 wrecks should span realistic 2-wide footprint');
+
+  // Verify walkable realistic hood & roof heights on full-scale wreck and atomic paired removal
+  world.setBlock(8, 7, 12, BLOCK.WRECK_HOOD_X);
+  world.setBlock(8, 7, 13, BLOCK.WRECK_SIDE_LOW);
+  world.setBlock(9, 7, 12, BLOCK.WRECK_CABIN_X);
+  world.setBlock(9, 7, 13, BLOCK.WRECK_SIDE_HIGH);
+  assert.ok(Math.abs(obstacleTop(world, 8.5, 7.0, 13.5) - 7.98) < 0.01);
+  assert.ok(Math.abs(obstacleTop(world, 9.5, 7.0, 13.5) - 8.54) < 0.01);
+  world.breakWreck(8, 7, 13);
+  assert.equal(world.getBlock(8, 7, 12), BLOCK.AIR);
+  assert.equal(world.getBlock(8, 7, 13), BLOCK.AIR);
+  world.breakWreck(9, 7, 12);
+  assert.equal(world.getBlock(9, 7, 12), BLOCK.AIR);
+  assert.equal(world.getBlock(9, 7, 13), BLOCK.AIR);
+});

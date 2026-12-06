@@ -66,6 +66,13 @@ export const BLOCK = {
   WRECK_CABIN_Z: 63,
   WRECK_TRUNK_Z: 64,
   VILLAGE_SIGN: 65,
+  WRECK_SIDE_LOW: 66,
+  WRECK_SIDE_HIGH: 67,
+  POLICE_TILE: 68,
+  HOSPITAL_TILE: 69,
+  STEEL_BEAM: 70,
+  FUEL_PUMP: 71,
+  GLASS_DARK: 72,
 };
 
 const pavement = {
@@ -140,9 +147,31 @@ for (const [part, x, z] of [
   ['cabin', BLOCK.WRECK_CABIN_X, BLOCK.WRECK_CABIN_Z],
   ['trunk', BLOCK.WRECK_TRUNK_X, BLOCK.WRECK_TRUNK_Z],
 ]) {
-  BLOCK_INFO[x] = { ...BLOCK_INFO[BLOCK.CAR_BODY], name: 'Разбитая машина', customMesh: 'wreck_' + part + '_x' };
+  const wreckHeight = part === 'cabin' ? 1.54 : 0.98;
+  BLOCK_INFO[x] = { ...BLOCK_INFO[BLOCK.CAR_BODY], name: 'Разбитая машина', wreckHeight, customMesh: 'wreck_' + part + '_x' };
   BLOCK_INFO[z] = { ...BLOCK_INFO[x], customMesh: 'wreck_' + part + '_z' };
 }
+BLOCK_INFO[BLOCK.WRECK_SIDE_LOW] = {
+  ...BLOCK_INFO[BLOCK.CAR_BODY], name: 'Разбитая машина', wreckHeight: 0.98, wreckCollider: true, dropCount: 1,
+};
+BLOCK_INFO[BLOCK.WRECK_SIDE_HIGH] = {
+  ...BLOCK_INFO[BLOCK.CAR_BODY], name: 'Разбитая машина', wreckHeight: 1.54, wreckCollider: true, dropCount: 1,
+};
+BLOCK_INFO[BLOCK.POLICE_TILE] = {
+  name: 'Полицейский фасад', solid: true, transparent: false, hardness: 2.1, stone: true, dropItem: 'stone', dropCount: 1, tile: { all: 42 },
+};
+BLOCK_INFO[BLOCK.HOSPITAL_TILE] = {
+  name: 'Больничная плитка', solid: true, transparent: false, hardness: 1.8, stone: true, dropItem: 'stone', dropCount: 1, tile: { all: 43 },
+};
+BLOCK_INFO[BLOCK.STEEL_BEAM] = {
+  name: 'Стальная балка', solid: true, transparent: false, hardness: 2.4, stone: true, metal: true, dropItem: 'metal', dropCount: 1, tile: { all: 44 },
+};
+BLOCK_INFO[BLOCK.FUEL_PUMP] = {
+  ...cityProp, name: 'Бензоколонка', hardness: 1.6, dropItem: 'fuel_can', dropCount: 1, dropChance: 0.45, tile: { all: 45 }, customMesh: 'fuel_pump',
+};
+BLOCK_INFO[BLOCK.GLASS_DARK] = {
+  name: 'Фасадное стекло', solid: true, transparent: true, hardness: 0.45, dropItem: null, tile: { all: 46 },
+};
 BLOCK_INFO[BLOCK.VILLAGE_SIGN] = { name: 'Деревня ↑', solid: false, transparent: true, hardness: 1,
   tile: { all: 11 }, customMesh: 'village_sign' };
 
@@ -678,46 +707,68 @@ export const ITEMS = {
     stack: 1,
     desc: 'ПКМ или «Надеть»: +18 слотов, +26 кг грузоподъёмности и -35% веса вещей в рюкзаке!',
   },
+  charcoal: {
+    id: 'charcoal',
+    name: 'Древесный уголь',
+    type: 'material',
+    weight: 0.15,
+    stack: 64,
+    desc: 'Выжигается из брёвен в Печке. Отличное долгогорящее топливо (40 сек.) и сырьё для факелов.',
+  },
+  repair_kit: {
+    id: 'repair_kit',
+    name: 'Ремкомплект авто',
+    type: 'consumable',
+    vehicleRepair: 45,
+    weight: 1.8,
+    stack: 4,
+    desc: 'Создаётся на Верстаке. ПКМ рядом с машиной восстанавливает +45% прочности кузова и двигателя!',
+  },
 };
 
 export const MAX_CARRY_WEIGHT = 20;
 
 // Crafting recipes (Survival + PZ Meds + Campfire/Furnace Cooking + Workbench + Backpacks!)
 export const RECIPES = [
-  { id: 'craft_machete', needsWorkbench: true, output: { id: 'machete', count: 1 }, inputs: [{ id: 'metal', count: 3 }, { id: 'wood', count: 1 }] },
-  { id: 'craft_bat', output: { id: 'bat', count: 1 }, inputs: [{ id: 'wood', count: 2 }, { id: 'nails', count: 6 }] },
-  { id: 'craft_jerky', needsCampfire: true, output: { id: 'jerky', count: 2 }, inputs: [{ id: 'raw_food', count: 1 }] },
-  { id: 'craft_planks', output: { id: 'planks', count: 4 }, inputs: [{ id: 'wood', count: 1 }] },
-  { id: 'craft_nails', output: { id: 'nails', count: 8 }, inputs: [{ id: 'metal', count: 1 }] },
-  { id: 'craft_cooked_food', needsCampfire: true, output: { id: 'cooked_food', count: 1 }, inputs: [{ id: 'raw_food', count: 1 }] },
-  { id: 'craft_boil_water', needsCampfire: true, output: { id: 'water', count: 1 }, inputs: [{ id: 'dirty_water', count: 1 }] },
-  { id: 'smelt_metal', needsFurnace: true, output: { id: 'metal', count: 2 }, inputs: [{ id: 'stone', count: 3 }, { id: 'wood', count: 1 }] },
-  { id: 'craft_chest', output: { id: 'chest', count: 1 }, inputs: [{ id: 'planks', count: 6 }, { id: 'metal', count: 1 }] },
-  { id: 'craft_workbench', output: { id: 'workbench', count: 1 }, inputs: [{ id: 'planks', count: 6 }, { id: 'metal', count: 2 }, { id: 'nails', count: 4 }] },
-  { id: 'craft_furnace', output: { id: 'furnace', count: 1 }, inputs: [{ id: 'stone', count: 8 }, { id: 'metal', count: 2 }] },
-  { id: 'craft_school_bag', output: { id: 'school_bag', count: 1 }, inputs: [{ id: 'cloth', count: 5 }, { id: 'nails', count: 2 }] },
-  { id: 'craft_hiking_bag', needsWorkbench: true, output: { id: 'hiking_bag', count: 1 }, inputs: [{ id: 'cloth', count: 8 }, { id: 'metal', count: 2 }, { id: 'nails', count: 4 }] },
-  { id: 'craft_military_bag', needsWorkbench: true, output: { id: 'military_bag', count: 1 }, inputs: [{ id: 'cloth', count: 12 }, { id: 'metal', count: 4 }, { id: 'nails', count: 8 }] },
-  { id: 'craft_barricade', output: { id: 'barricade', count: 2 }, inputs: [{ id: 'planks', count: 3 }, { id: 'metal', count: 1 }] },
-  { id: 'craft_door', output: { id: 'door', count: 1 }, inputs: [{ id: 'planks', count: 4 }] },
-  { id: 'craft_bed', output: { id: 'bed', count: 1 }, inputs: [{ id: 'planks', count: 3 }, { id: 'cloth', count: 3 }] },
-  { id: 'craft_torch', output: { id: 'torch', count: 4 }, inputs: [{ id: 'planks', count: 1 }, { id: 'stone', count: 1 }] },
-  { id: 'craft_campfire', output: { id: 'campfire', count: 1 }, inputs: [{ id: 'planks', count: 4 }, { id: 'stone', count: 4 }] },
-  { id: 'craft_bandage', output: { id: 'bandage', count: 1 }, inputs: [{ id: 'cloth', count: 2 }] },
-  { id: 'craft_splint', output: { id: 'splint', count: 1 }, inputs: [{ id: 'planks', count: 1 }, { id: 'cloth', count: 2 }] },
-  { id: 'craft_antibiotics', output: { id: 'antibiotics', count: 1 }, inputs: [{ id: 'cloth', count: 2 }, { id: 'water', count: 1 }] },
-  { id: 'craft_pills', output: { id: 'pills', count: 1 }, inputs: [{ id: 'cloth', count: 1 }, { id: 'water', count: 1 }] },
-  { id: 'craft_pickaxe', output: { id: 'pickaxe', count: 1 }, inputs: [{ id: 'metal', count: 3 }, { id: 'planks', count: 2 }] },
-  { id: 'craft_shovel', output: { id: 'shovel', count: 1 }, inputs: [{ id: 'metal', count: 1 }, { id: 'planks', count: 2 }] },
-  { id: 'craft_crowbar', output: { id: 'crowbar', count: 1 }, inputs: [{ id: 'metal', count: 3 }] },
-  { id: 'craft_hammer', output: { id: 'hammer', count: 1 }, inputs: [{ id: 'metal', count: 2 }, { id: 'planks', count: 1 }] },
-  { id: 'craft_knife', output: { id: 'knife', count: 1 }, inputs: [{ id: 'metal', count: 1 }, { id: 'planks', count: 1 }] },
-  { id: 'craft_axe', output: { id: 'axe', count: 1 }, inputs: [{ id: 'metal', count: 2 }, { id: 'planks', count: 2 }] },
-  { id: 'craft_ammo_pistol', output: { id: 'ammo_pistol', count: 12 }, inputs: [{ id: 'metal', count: 2 }, { id: 'stone', count: 1 }] },
-  { id: 'craft_ammo_shotgun', output: { id: 'ammo_shotgun', count: 6 }, inputs: [{ id: 'metal', count: 2 }, { id: 'stone', count: 2 }] },
-  { id: 'craft_ammo_rifle', output: { id: 'ammo_rifle', count: 20 }, inputs: [{ id: 'metal', count: 3 }, { id: 'stone', count: 2 }] },
-  { id: 'craft_shotgun', output: { id: 'shotgun', count: 1 }, inputs: [{ id: 'metal', count: 5 }, { id: 'planks', count: 3 }] },
-  { id: 'craft_rifle', output: { id: 'rifle', count: 1 }, inputs: [{ id: 'metal', count: 8 }, { id: 'planks', count: 4 }] },
+  { id: 'craft_machete', category: 'weapons', needsWorkbench: true, output: { id: 'machete', count: 1 }, inputs: [{ id: 'metal', count: 3 }, { id: 'wood', count: 1 }] },
+  { id: 'craft_bat', category: 'weapons', output: { id: 'bat', count: 1 }, inputs: [{ id: 'wood', count: 2 }, { id: 'nails', count: 6 }] },
+  { id: 'craft_revolver', category: 'weapons', needsWorkbench: true, output: { id: 'revolver', count: 1 }, inputs: [{ id: 'metal', count: 4 }, { id: 'wood', count: 1 }, { id: 'nails', count: 4 }] },
+  { id: 'craft_carbine', category: 'weapons', needsWorkbench: true, output: { id: 'carbine', count: 1 }, inputs: [{ id: 'metal', count: 6 }, { id: 'wood', count: 2 }, { id: 'nails', count: 4 }] },
+  { id: 'craft_repair_kit', category: 'tools', needsWorkbench: true, output: { id: 'repair_kit', count: 1 }, inputs: [{ id: 'metal', count: 3 }, { id: 'nails', count: 4 }, { id: 'cloth', count: 2 }] },
+  { id: 'craft_fuel_can', category: 'tools', needsWorkbench: true, output: { id: 'fuel_can', count: 1 }, inputs: [{ id: 'metal', count: 2 }, { id: 'charcoal', count: 2 }, { id: 'dirty_water', count: 1 }] },
+  { id: 'craft_jerky', category: 'food', needsCampfire: true, output: { id: 'jerky', count: 2 }, inputs: [{ id: 'raw_food', count: 1 }] },
+  { id: 'craft_planks', category: 'base', output: { id: 'planks', count: 4 }, inputs: [{ id: 'wood', count: 1 }] },
+  { id: 'craft_nails', category: 'base', output: { id: 'nails', count: 8 }, inputs: [{ id: 'metal', count: 1 }] },
+  { id: 'craft_cooked_food', category: 'food', needsCampfire: true, output: { id: 'cooked_food', count: 1 }, inputs: [{ id: 'raw_food', count: 1 }] },
+  { id: 'craft_boil_water', category: 'food', needsCampfire: true, output: { id: 'water', count: 1 }, inputs: [{ id: 'dirty_water', count: 1 }] },
+  { id: 'smelt_metal', category: 'base', needsFurnace: true, output: { id: 'metal', count: 2 }, inputs: [{ id: 'stone', count: 3 }, { id: 'wood', count: 1 }] },
+  { id: 'craft_chest', category: 'base', output: { id: 'chest', count: 1 }, inputs: [{ id: 'planks', count: 6 }, { id: 'metal', count: 1 }] },
+  { id: 'craft_workbench', category: 'base', output: { id: 'workbench', count: 1 }, inputs: [{ id: 'planks', count: 6 }, { id: 'metal', count: 2 }, { id: 'nails', count: 4 }] },
+  { id: 'craft_furnace', category: 'base', output: { id: 'furnace', count: 1 }, inputs: [{ id: 'stone', count: 8 }, { id: 'metal', count: 2 }] },
+  { id: 'craft_school_bag', category: 'gear', output: { id: 'school_bag', count: 1 }, inputs: [{ id: 'cloth', count: 5 }, { id: 'nails', count: 2 }] },
+  { id: 'craft_hiking_bag', category: 'gear', needsWorkbench: true, output: { id: 'hiking_bag', count: 1 }, inputs: [{ id: 'cloth', count: 8 }, { id: 'metal', count: 2 }, { id: 'nails', count: 4 }] },
+  { id: 'craft_military_bag', category: 'gear', needsWorkbench: true, output: { id: 'military_bag', count: 1 }, inputs: [{ id: 'cloth', count: 12 }, { id: 'metal', count: 4 }, { id: 'nails', count: 8 }] },
+  { id: 'craft_barricade', category: 'base', output: { id: 'barricade', count: 2 }, inputs: [{ id: 'planks', count: 3 }, { id: 'metal', count: 1 }] },
+  { id: 'craft_door', category: 'base', output: { id: 'door', count: 1 }, inputs: [{ id: 'planks', count: 4 }] },
+  { id: 'craft_bed', category: 'base', output: { id: 'bed', count: 1 }, inputs: [{ id: 'planks', count: 3 }, { id: 'cloth', count: 3 }] },
+  { id: 'craft_torch', category: 'base', output: { id: 'torch', count: 4 }, inputs: [{ id: 'planks', count: 1 }, { id: 'stone', count: 1 }] },
+  { id: 'craft_torch_charcoal', category: 'base', output: { id: 'torch', count: 6 }, inputs: [{ id: 'planks', count: 1 }, { id: 'charcoal', count: 1 }] },
+  { id: 'craft_campfire', category: 'base', output: { id: 'campfire', count: 1 }, inputs: [{ id: 'planks', count: 4 }, { id: 'stone', count: 4 }] },
+  { id: 'craft_bandage', category: 'meds', output: { id: 'bandage', count: 1 }, inputs: [{ id: 'cloth', count: 2 }] },
+  { id: 'craft_splint', category: 'meds', output: { id: 'splint', count: 1 }, inputs: [{ id: 'planks', count: 1 }, { id: 'cloth', count: 2 }] },
+  { id: 'craft_antibiotics', category: 'meds', output: { id: 'antibiotics', count: 1 }, inputs: [{ id: 'cloth', count: 2 }, { id: 'water', count: 1 }] },
+  { id: 'craft_pills', category: 'meds', output: { id: 'pills', count: 1 }, inputs: [{ id: 'cloth', count: 1 }, { id: 'water', count: 1 }] },
+  { id: 'craft_pickaxe', category: 'tools', output: { id: 'pickaxe', count: 1 }, inputs: [{ id: 'metal', count: 3 }, { id: 'planks', count: 2 }] },
+  { id: 'craft_shovel', category: 'tools', output: { id: 'shovel', count: 1 }, inputs: [{ id: 'metal', count: 1 }, { id: 'planks', count: 2 }] },
+  { id: 'craft_crowbar', category: 'tools', output: { id: 'crowbar', count: 1 }, inputs: [{ id: 'metal', count: 3 }] },
+  { id: 'craft_hammer', category: 'tools', output: { id: 'hammer', count: 1 }, inputs: [{ id: 'metal', count: 2 }, { id: 'planks', count: 1 }] },
+  { id: 'craft_knife', category: 'weapons', output: { id: 'knife', count: 1 }, inputs: [{ id: 'metal', count: 1 }, { id: 'planks', count: 1 }] },
+  { id: 'craft_axe', category: 'tools', output: { id: 'axe', count: 1 }, inputs: [{ id: 'metal', count: 2 }, { id: 'planks', count: 2 }] },
+  { id: 'craft_ammo_pistol', category: 'ammo', output: { id: 'ammo_pistol', count: 12 }, inputs: [{ id: 'metal', count: 2 }, { id: 'stone', count: 1 }] },
+  { id: 'craft_ammo_shotgun', category: 'ammo', output: { id: 'ammo_shotgun', count: 6 }, inputs: [{ id: 'metal', count: 2 }, { id: 'stone', count: 2 }] },
+  { id: 'craft_ammo_rifle', category: 'ammo', output: { id: 'ammo_rifle', count: 20 }, inputs: [{ id: 'metal', count: 3 }, { id: 'stone', count: 2 }] },
+  { id: 'craft_shotgun', category: 'weapons', needsWorkbench: true, output: { id: 'shotgun', count: 1 }, inputs: [{ id: 'metal', count: 5 }, { id: 'planks', count: 3 }] },
+  { id: 'craft_rifle', category: 'weapons', needsWorkbench: true, output: { id: 'rifle', count: 1 }, inputs: [{ id: 'metal', count: 8 }, { id: 'planks', count: 4 }] },
 ];
 
 export const WORLD_SIZE_X = 96;
