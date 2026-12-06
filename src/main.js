@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomClient, roomRequest } from './multiplayer.js';
+import { EmbeddedHost, answerInvite } from './peer-room.js';
 import {
   BLOCK,
   BLOCK_INFO,
@@ -281,6 +282,13 @@ const pz = new ZomboidState();
 const partyStatus = document.querySelector('#party-status');
 const netMenu = document.querySelector('#menu-multiplayer');
 const netStatus = document.querySelector('#net-status');
+const inviteMenu = document.querySelector('#menu-invite');
+const inviteStatus = document.querySelector('#host-status');
+const hostInviteCode = document.querySelector('#host-invite-code');
+const hostAnswerCode = document.querySelector('#host-answer-code');
+let embeddedHost = null;
+let inviteBusy = false;
+let guestConnection = null;
 let party = null;
 let joiningRoom = false;
 const lootedShelves = new Set();
@@ -400,6 +408,7 @@ function hideAllScreens() {
   el.menuInventory.classList.add('hidden');
   if (el.menuChest) el.menuChest.classList.add('hidden');
   netMenu.classList.add('hidden');
+  inviteMenu.classList.add('hidden');
   el.menuGameover.classList.add('hidden');
   el.menuExit.classList.add('hidden');
 }
@@ -713,7 +722,11 @@ function setAppState(nextState) {
 
   if (nextState !== 'playing') sound.engine(null);
   if (nextState === 'menu') {
-    party?.close();
+    guestConnection?.abort();
+    guestConnection = null;
+    if (party) party.close();
+    else embeddedHost?.close();
+    embeddedHost = null;
     party = null;
     partyStatus.classList.add('hidden');
     avatar.visible = false;
@@ -724,6 +737,10 @@ function setAppState(nextState) {
   } else if (nextState === 'multiplayer') {
     el.hud.classList.add('hidden');
     netMenu.classList.remove('hidden');
+    exitPointerLockSafe();
+  } else if (nextState === 'invite') {
+    el.hud.classList.toggle('hidden', !party);
+    inviteMenu.classList.remove('hidden');
     exitPointerLockSafe();
   } else if (nextState === 'charcreate') {
     el.hud.classList.add('hidden');
@@ -740,6 +757,7 @@ function setAppState(nextState) {
     el.hud.classList.remove('hidden');
     el.menuPause.classList.remove('hidden');
     el.btnSave.disabled = Boolean(party);
+    document.querySelector('#btn-invite').classList.toggle('hidden', !embeddedHost);
     document.querySelector('#pause-room').hidden = !party;
     if (party) document.querySelector('#pause-room-code').value = party.info.code;
     exitPointerLockSafe();
@@ -895,6 +913,7 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   if (room) {
     partyStatus.classList.remove('hidden');
     partyStatus.textContent = 'Комната ' + room.code;
+    if (embeddedHost) embeddedHost.lobby = false;
     party = new RoomClient(scene, world, zombieMgr, room, {
       status: message => { partyStatus.textContent = message; },
       update: result => {
@@ -921,6 +940,7 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
         setAppState('multiplayer');
         party.close();
         party = null;
+        embeddedHost = null;
         partyStatus.classList.add('hidden');
         netStatus.textContent = 'Связь прервалась. Войдите в комнату снова.';
       },
@@ -2400,6 +2420,7 @@ function updateDayNight(dt) {
 
 // ---------------- MAIN LOOP ----------------
 let lastTime = performance.now();
+let lastLobbyRender = 0;
 
 function roomPlayerState(moving) {
   return { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, face: player.face, crouch: player.crouching,
@@ -2413,10 +2434,14 @@ function tick(now) {
   lastTime = now;
 
   // Live panoramic camera while on main menu / char create / exit
-  if (appState === 'menu' || appState === 'charcreate' || appState === 'multiplayer' || appState === 'exit' ||
+  if (appState === 'menu' || appState === 'charcreate' || appState === 'multiplayer' || (appState === 'invite' && !party) || appState === 'exit' ||
       (appState === 'settings' && settingsReturnTo === 'menu')) {
-    worldStats.menuAngle += dt * 0.14;
-    atmosphere.update(dt, player.pos, 1, 0);
+    const lobby = appState === 'multiplayer' || appState === 'invite';
+    if (lobby && now - lastLobbyRender < 80) return;
+    const viewDt = lobby ? Math.min(.12, (now - lastLobbyRender) / 1000) : dt;
+    lastLobbyRender = now;
+    worldStats.menuAngle += viewDt * 0.14;
+    atmosphere.update(viewDt, player.pos, 1, 0);
     camera.position.set(
       player.pos.x + Math.cos(worldStats.menuAngle) * 20,
       Math.max(world.generatorVersion >= 2 ? 23 : 14.5, player.pos.y + 6.5),
@@ -3202,6 +3227,8 @@ window.addEventListener('keydown', (e) => {
       resumePlay();
     } else if (appState === 'settings') {
       setAppState(settingsReturnTo);
+    } else if (appState === 'invite') {
+      closeInviteMenu();
     } else if (appState === 'charcreate' || appState === 'multiplayer') {
       setAppState('menu');
     } else if (appState === 'playing') {
@@ -3387,11 +3414,131 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', clearInput);
 
 // ---------------- MENU BUTTONS ----------------
+function multiplayerName() {
+  return document.querySelector('#net-name').value.trim();
+}
+
+function startRoom(info, transport) {
+  startNewGame(selectedProf, Array.from(selectedTraits), { ...info, transport });
+}
+
+function setInviteBusy(busy) {
+  inviteBusy = busy;
+  for (const id of ['host-new', 'host-accept', 'host-play']) document.querySelector('#' + id).disabled = busy;
+}
+
+async function createInviteCode() {
+  const host = embeddedHost;
+  if (!host || inviteBusy) return;
+  setInviteBusy(true);
+  inviteStatus.textContent = 'Готовим приглашение…';
+  hostInviteCode.value = '';
+  hostAnswerCode.value = '';
+  try {
+    const invite = await host.createInvite();
+    if (embeddedHost !== host) return;
+    hostInviteCode.value = invite;
+    inviteStatus.textContent = '';
+  } catch (error) {
+    if (embeddedHost === host) inviteStatus.textContent = error.message;
+  } finally {
+    if (embeddedHost === host) setInviteBusy(false);
+  }
+}
+
+function showInviteMenu() {
+  document.querySelector('#host-play').textContent = party ? 'Продолжить игру' : 'Начать игру';
+  setAppState('invite');
+  if (!hostInviteCode.value && !inviteBusy) createInviteCode();
+}
+
+function closeInviteMenu() {
+  if (party) {
+    setAppState('paused');
+  } else {
+    embeddedHost?.close();
+    embeddedHost = null;
+    hostInviteCode.value = '';
+    inviteStatus.textContent = '';
+    setInviteBusy(false);
+    setAppState('multiplayer');
+  }
+}
+
+async function acceptGuest() {
+  const host = embeddedHost;
+  if (!host || inviteBusy) return;
+  setInviteBusy(true);
+  inviteStatus.textContent = 'Подключаем игрока…';
+  try {
+    await host.accept(hostAnswerCode.value);
+    if (embeddedHost !== host) return;
+    hostInviteCode.value = '';
+    hostAnswerCode.value = '';
+    inviteStatus.textContent = 'Игрок подключён. Для следующего игрока создайте новое приглашение.';
+  } catch (error) {
+    if (embeddedHost !== host) return;
+    if (!host.invite) hostInviteCode.value = '';
+    inviteStatus.textContent = error.message;
+  } finally {
+    if (embeddedHost === host) setInviteBusy(false);
+  }
+}
+
+async function prepareGuest() {
+  if (guestConnection || joiningRoom) return;
+  const controller = new AbortController();
+  guestConnection = controller;
+  const prepare = document.querySelector('#net-answer');
+  const answerBox = document.querySelector('#net-answer-box');
+  const answerCode = document.querySelector('#net-answer-code');
+  prepare.disabled = true;
+  answerBox.hidden = true;
+  netStatus.textContent = 'Готовим ответ…';
+  try {
+    const connection = await answerInvite(document.querySelector('#net-invite-code').value, controller.signal);
+    if (controller.signal.aborted) return;
+    answerCode.value = connection.answer;
+    answerBox.hidden = false;
+    netStatus.textContent = 'Отправьте ответ ведущему и дождитесь подключения.';
+    const { info, transport } = await connection.join(multiplayerName());
+    if (controller.signal.aborted || appState !== 'multiplayer') {
+      transport.close();
+      return;
+    }
+    guestConnection = null;
+    answerBox.hidden = true;
+    netStatus.textContent = '';
+    startRoom(info, transport);
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      controller.abort();
+      netStatus.textContent = error.message;
+    }
+  } finally {
+    if (guestConnection === controller) guestConnection = null;
+    prepare.disabled = false;
+  }
+}
+
+function copyRoomCode(input, status) {
+  if (!input.value) return;
+  input.focus();
+  input.select();
+  const fallback = () => {
+    status.textContent = document.execCommand('copy') ? 'Код скопирован.' : 'Нажмите Ctrl+C, чтобы скопировать код.';
+  };
+  if (navigator.clipboard) navigator.clipboard.writeText(input.value).then(() => {
+    status.textContent = 'Код скопирован.';
+  }, fallback);
+  else fallback();
+}
+
 async function connectRoom(action) {
-  if (joiningRoom) return;
+  if (joiningRoom || guestConnection) return;
   joiningRoom = true;
   const code = document.querySelector('#net-room').value.trim().toUpperCase();
-  const name = document.querySelector('#net-name').value.trim();
+  const name = multiplayerName();
   netStatus.textContent = 'Подключение…';
   try {
     const room = await roomRequest(action, { code, name }, AbortSignal.timeout(8000));
@@ -3408,10 +3555,33 @@ async function connectRoom(action) {
   }
 }
 
-document.querySelector('#btn-multiplayer').addEventListener('click', () => setAppState('multiplayer'));
+document.querySelector('#btn-multiplayer').addEventListener('click', () => {
+  document.querySelector('#net-server').hidden = location.protocol === 'file:';
+  document.querySelector('#net-answer-box').hidden = true;
+  netStatus.textContent = '';
+  setAppState('multiplayer');
+});
 document.querySelector('#pause-room-code').addEventListener('focus', event => event.target.select());
 document.querySelector('#net-back').addEventListener('click', () => setAppState('menu'));
-document.querySelector('#net-create').addEventListener('click', () => connectRoom('create'));
+document.querySelector('#net-create').addEventListener('click', () => {
+  if (guestConnection || joiningRoom) return;
+  embeddedHost = new EmbeddedHost(multiplayerName());
+  hostInviteCode.value = '';
+  inviteStatus.textContent = '';
+  showInviteMenu();
+});
+document.querySelector('#net-server-create').addEventListener('click', () => connectRoom('create'));
+document.querySelector('#net-answer').addEventListener('click', prepareGuest);
+document.querySelector('#net-copy-answer').addEventListener('click', () => copyRoomCode(document.querySelector('#net-answer-code'), netStatus));
+document.querySelector('#btn-invite').addEventListener('click', showInviteMenu);
+document.querySelector('#host-copy').addEventListener('click', () => copyRoomCode(hostInviteCode, inviteStatus));
+document.querySelector('#host-new').addEventListener('click', createInviteCode);
+document.querySelector('#host-accept').addEventListener('click', acceptGuest);
+document.querySelector('#host-back').addEventListener('click', closeInviteMenu);
+document.querySelector('#host-play').addEventListener('click', () => {
+  if (party) resumePlay();
+  else if (embeddedHost) startRoom(embeddedHost.info, embeddedHost.transport);
+});
 document.querySelector('#net-join').addEventListener('click', () => connectRoom('join'));
 el.btnNewGame.addEventListener('click', () => setAppState('charcreate'));
 el.btnCharBack.addEventListener('click', () => setAppState('menu'));
@@ -3490,15 +3660,24 @@ el.btnDropItem.addEventListener('click', () => {
   renderInventoryModal();
 });
 
-el.btnRestart.addEventListener('click', () => {
-  if (party) {
-    document.querySelector('#net-room').value = party.info.code;
-    party.close();
-    party = null;
-    partyStatus.classList.add('hidden');
-    setAppState('multiplayer');
-    connectRoom('join');
-  } else startNewGame();
+el.btnRestart.addEventListener('click', async () => {
+  if (!party) { startNewGame(); return; }
+  const previous = party;
+  previous.close(false);
+  el.btnRestart.disabled = true;
+  try {
+    const { code, token } = previous.info;
+    const room = await previous.transport.request('respawn', { code, token }, AbortSignal.timeout(8000));
+    if (party !== previous) return;
+    startRoom(room, previous.transport);
+  } catch (error) {
+    if (party === previous) {
+      setAppState('menu');
+      showToast(error.message);
+    }
+  } finally {
+    el.btnRestart.disabled = false;
+  }
 });
 el.btnGoMain.addEventListener('click', () => setAppState('menu'));
 

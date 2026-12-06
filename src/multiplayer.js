@@ -3,12 +3,12 @@ import { createAvatar } from './player-body.js';
 import { ITEMS } from './constants.js';
 
 export async function roomRequest(action, data, signal) {
-  if (!/^https?:$/.test(location.protocol)) throw new Error('Откройте игру через «Играть_по_сети.bat».');
+  if (!/^https?:$/.test(location.protocol)) throw new Error('Чтобы сыграть из этого файла, используйте приглашение.');
   const response = await fetch('/api/rooms/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal,
   });
   if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('Откройте адрес сервера «Мёртвого Блока».');
+    throw new Error('Этот адрес не принимает коды серверных комнат. Войдите по приглашению.');
   }
   const info = await response.json();
   if (!response.ok) {
@@ -42,6 +42,7 @@ function nameTag(name) {
 export class RoomClient {
   constructor(scene, world, zombieManager, info, handlers) {
     Object.assign(this, { scene, world, zombieManager, info, handlers });
+    this.transport = info.transport || { request: roomRequest };
     this.players = new Map();
     this.zombies = new Map();
     this.edits = new Map();
@@ -57,7 +58,7 @@ export class RoomClient {
     };
   }
 
-  close() {
+  close(leave = true) {
     this.controller.abort();
     for (const entry of this.players.values()) this.removePlayer(entry);
     this.players.clear();
@@ -65,7 +66,10 @@ export class RoomClient {
     this.zombieManager.clearAll();
     this.zombieManager.networkDamage = null;
     this.world.onBlockEdit = null;
-    roomRequest('leave', { code: this.info.code, token: this.info.token }).catch(() => {});
+    if (leave) {
+      this.transport.request('leave', { code: this.info.code, token: this.info.token }, AbortSignal.timeout(1500))
+        .catch(() => {}).finally(() => this.transport.close?.());
+    }
   }
 
   removePlayer(entry) {
@@ -128,6 +132,7 @@ export class RoomClient {
   }
 
   update(dt, state) {
+    if (this.controller.signal.aborted) return;
     const position = new THREE.Vector3();
     const alpha = 1-Math.exp(-dt*15);
     for (const entry of this.players.values()) {
@@ -166,7 +171,7 @@ export class RoomClient {
     }
     try {
       const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(4500)]);
-      const result = await roomRequest('tick', { code: this.info.code, token: this.info.token,
+      const result = await this.transport.request('tick', { code: this.info.code, token: this.info.token,
         revision: this.revision, state, ...this.pending }, signal);
       if (this.controller.signal.aborted) return;
       this.lastSuccess = performance.now();

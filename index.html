@@ -142,6 +142,8 @@
         <button id="btn-main-settings" class="btn">Настройки</button>
         <button id="btn-exit" class="btn danger">Выход</button>
       </div>
+      <a id="launcher-download" href="https://forius45.github.io/deadblock-game/launcher.exe"
+        target="_blank" rel="noopener" download>Скачать новый лаунчер для Windows</a>
       <div class="menu-tip">
         Совет: ищите жёлтые ящики с припасами в руинах, укрепляйте убежище баррикадами до темноты и включайте фонарик на <b>F</b>!
       </div>
@@ -150,19 +152,54 @@
 
   <div id="menu-multiplayer" class="screen hidden">
     <div class="panel menu-box radio-panel">
-      <h2>Связь с группой</h2>
-      <p>Откройте игру с одного сервера и передайте друзьям код комнаты.</p>
+      <h2>Мультиплеер</h2>
+      <p>Ведущий раздаёт приглашения. До шести игроков в одной локальной сети.</p>
       <label for="net-name">Позывной</label>
       <input id="net-name" maxlength="20" autocomplete="nickname" value="Выживший">
-      <div class="radio-join">
-        <label for="net-room">Код комнаты</label>
-        <input id="net-room" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
-        <button id="net-join" class="btn" type="button">Войти</button>
-      </div>
-      <p id="net-status" role="status"></p>
       <div class="radio-actions">
         <button id="net-back" class="btn" type="button">Назад</button>
         <button id="net-create" class="btn primary" type="button">Создать комнату</button>
+      </div>
+      <div id="net-guest" class="radio-section">
+        <label for="net-invite-code">Приглашение ведущего</label>
+        <textarea id="net-invite-code" rows="2" maxlength="24000" spellcheck="false" placeholder="Вставьте приглашение"></textarea>
+        <button id="net-answer" class="btn" type="button">Подготовить ответ</button>
+        <div id="net-answer-box" hidden>
+          <label for="net-answer-code">Отправьте этот ответ ведущему</label>
+          <textarea id="net-answer-code" rows="2" readonly spellcheck="false"></textarea>
+          <button id="net-copy-answer" class="btn small" type="button">Скопировать ответ</button>
+        </div>
+      </div>
+      <details id="net-server" class="radio-section">
+        <summary>Комнаты сервера</summary>
+        <div class="radio-join">
+          <label for="net-room">Код комнаты</label>
+          <input id="net-room" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
+          <button id="net-join" class="btn" type="button">Войти</button>
+        </div>
+        <button id="net-server-create" class="btn small" type="button">Создать на сервере</button>
+      </details>
+      <p id="net-status" role="status"></p>
+    </div>
+  </div>
+
+  <div id="menu-invite" class="screen hidden">
+    <div class="panel menu-box radio-panel">
+      <h2>Пригласить игрока</h2>
+      <p>Отправьте приглашение другу. Когда он пришлёт ответ, вставьте его сюда.</p>
+      <label for="host-invite-code">Ваше приглашение</label>
+      <textarea id="host-invite-code" rows="2" readonly spellcheck="false"></textarea>
+      <div class="radio-actions">
+        <button id="host-copy" class="btn small" type="button">Скопировать приглашение</button>
+        <button id="host-new" class="btn small" type="button">Новое приглашение</button>
+      </div>
+      <label for="host-answer-code">Ответ друга</label>
+      <textarea id="host-answer-code" rows="2" maxlength="24000" spellcheck="false" placeholder="Вставьте ответ друга"></textarea>
+      <button id="host-accept" class="btn" type="button">Подключить игрока</button>
+      <p id="host-status" role="status"></p>
+      <div class="radio-actions">
+        <button id="host-back" class="btn" type="button">Назад</button>
+        <button id="host-play" class="btn primary" type="button">Начать игру</button>
       </div>
     </div>
   </div>
@@ -205,6 +242,7 @@
       <div class="menu-buttons">
         <button id="btn-resume" class="btn primary">Продолжить</button>
         <button id="btn-save" class="btn">Сохранить игру</button>
+        <button id="btn-invite" class="btn hidden" type="button">Пригласить игрока</button>
         <button id="btn-pause-settings" class="btn">Настройки</button>
         <button id="btn-to-main" class="btn danger">В главное меню</button>
       </div>

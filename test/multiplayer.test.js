@@ -30,7 +30,13 @@ test('two clients share a room seed, block edits and server clock', async () => 
     assert.deepEqual(second.data.players.map(player => player.name), ['Алиса','Борис']);
     assert.equal(second.data.clock.weather, first.data.clock.weather);
     assert.ok(Math.abs(second.data.clock.time - first.data.clock.time) < .01);
-    await request('leave', guest);
+    const { data: respawned } = await request('respawn', { code: guest.code, token: guest.token });
+    assert.equal(respawned.id, guest.id);
+    assert.notEqual(respawned.token, guest.token);
+    assert.equal(respawned.blocks['8,7,6'], BLOCK.CHEST);
+    const expired = await request('tick', { code: guest.code, token: guest.token });
+    assert.equal(expired.status, 404);
+    await request('leave', respawned);
     const after = await request('tick', { code: host.code, token: host.token, revision: second.data.revision });
     assert.equal(after.data.players.length, 1);
     assert.deepEqual(after.data.blocks, []);

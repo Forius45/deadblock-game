@@ -1,11 +1,19 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Reflection;
+using System.Security.Cryptography;
 using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Мёртвый Блок")]
+[assembly: AssemblyProduct("Мёртвый Блок")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
 
 namespace DeadBlockLauncher
 {
@@ -13,6 +21,15 @@ namespace DeadBlockLauncher
     {
         // Default baked-in update server URL (can be replaced by build script or launcher_url.txt)
         private const string DEFAULT_UPDATE_URL = "__DEFAULT_UPDATE_URL__";
+        private static readonly Version LauncherVersion = new Version(2, 0, 0);
+        private static readonly Color Ink = Color.FromArgb(17, 24, 21);
+        private static readonly Color PanelTone = Color.FromArgb(30, 41, 34);
+        private static readonly Color Line = Color.FromArgb(71, 91, 77);
+        private static readonly Color Cream = Color.FromArgb(245, 238, 219);
+        private static readonly Color Muted = Color.FromArgb(185, 199, 184);
+        private static readonly Color Amber = Color.FromArgb(240, 188, 107);
+        private static readonly Color Good = Color.FromArgb(178, 222, 151);
+        private static readonly Color Error = Color.FromArgb(247, 153, 126);
 
         private readonly string appDataDir;
         private readonly string localGamePath;
@@ -23,26 +40,33 @@ namespace DeadBlockLauncher
         private string localVersion = "";
         private string remoteVersion = "";
         private string remoteFile = "game.html";
+        private string remoteHash = "";
+        private string remoteLauncherFile = "";
+        private Version remoteLauncherVersion;
         private string remoteChangelog = "";
         private bool isBusy = false;
 
         private Label lblStatus;
-        private Label lblVersions;
+        private Label lblInstalled;
+        private Label lblAvailable;
         private TextBox txtChangelog;
         private ProgressBar progressBar;
         private Button btnPlay;
         private Button btnUpdate;
         private Button btnCheck;
         private Button btnConfig;
+        private Button btnLauncher;
 
-        public LauncherForm()
+        public LauncherForm() : this(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeadBlock"))
+        {
+        }
+
+        internal LauncherForm(string dataDirectory)
         {
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
 
-            appDataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DeadBlock"
-            );
+            appDataDir = dataDirectory;
             Directory.CreateDirectory(appDataDir);
             localGamePath = Path.Combine(appDataDir, "МёртвыйБлок.html");
             localVerPath = Path.Combine(appDataDir, "local_version.txt");
@@ -60,8 +84,8 @@ namespace DeadBlockLauncher
                 }
                 else
                 {
-                    lblStatus.Text = "Нажмите «⚙ Сервер» и вставьте ссылку на обновления игры.";
-                    lblStatus.ForeColor = Color.FromArgb(245, 195, 75);
+                    lblStatus.Text = "Откройте «Сервер» и укажите адрес обновлений.";
+                    lblStatus.ForeColor = Amber;
                 }
             };
         }
@@ -113,131 +137,171 @@ namespace DeadBlockLauncher
 
         private void BuildUI()
         {
-            this.Text = "МЁРТВЫЙ БЛОК — Лаунчер";
-            this.Size = new Size(560, 440);
-            this.MinimumSize = new Size(560, 440);
-            this.MaximumSize = new Size(560, 440);
-            this.StartPosition = FormStartPosition.CenterScreen;
-            this.FormBorderStyle = FormBorderStyle.FixedSingle;
-            this.MaximizeBox = false;
-            this.BackColor = Color.FromArgb(26, 23, 20);
-            this.ForeColor = Color.FromArgb(240, 235, 225);
+            Text = "Мёртвый Блок • Лаунчер";
+            Font = new Font("Segoe UI", 10F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(820, 500);
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            BackColor = Ink;
+            ForeColor = Cream;
 
-            // Header panel
-            Panel header = new Panel();
-            header.BackColor = Color.FromArgb(38, 33, 28);
-            header.Bounds = new Rectangle(0, 0, 560, 82);
-            this.Controls.Add(header);
+            Panel cover = new Panel { Bounds = new Rectangle(0, 0, 326, 500), BackColor = PanelTone };
+            Image city = null;
+            using (Stream source = Assembly.GetExecutingAssembly().GetManifestResourceStream("DeadBlock.City"))
+            {
+                if (source != null)
+                {
+                    using (Image picture = Image.FromStream(source))
+                    {
+                        city = new Bitmap(picture);
+                    }
+                }
+            }
+            cover.Disposed += delegate { if (city != null) city.Dispose(); };
+            cover.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                Rectangle bounds = cover.ClientRectangle;
+                if (city != null) e.Graphics.DrawImage(city, bounds);
+                using (LinearGradientBrush shade = new LinearGradientBrush(bounds,
+                    Color.FromArgb(11, Ink), Color.FromArgb(244, Ink), LinearGradientMode.Vertical))
+                {
+                    e.Graphics.FillRectangle(shade, bounds);
+                }
+                using (Font title = new Font("Segoe UI", 33F, FontStyle.Bold))
+                using (Font caption = new Font("Segoe UI", 10F))
+                {
+                    TextRenderer.DrawText(e.Graphics, "МЁРТВЫЙ", title, new Point(22, 333), Cream,
+                        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(e.Graphics, "БЛОК", title, new Point(22, 380), Cream,
+                        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(e.Graphics, "Лаунчер " + LauncherVersion.ToString(), caption,
+                        new Point(26, 454), Muted, TextFormatFlags.NoPadding);
+                }
+                using (SolidBrush mark = new SolidBrush(Amber))
+                {
+                    e.Graphics.FillRectangle(mark, 25, 319, 36, 3);
+                }
+            };
+            Controls.Add(cover);
 
-            Label lblTitle = new Label();
-            lblTitle.Text = "МЁРТВЫЙ БЛОК";
-            lblTitle.Font = new Font("Consolas", 22F, FontStyle.Bold);
-            lblTitle.ForeColor = Color.FromArgb(235, 78, 56);
-            lblTitle.AutoSize = true;
-            lblTitle.Location = new Point(20, 14);
-            header.Controls.Add(lblTitle);
+            AddLabel("Обновления игры", 355, 28, 400, 33, Cream, 19F, FontStyle.Bold);
+            AddLabel("Установлено", 355, 81, 175, 18, Muted, 9F, FontStyle.Regular);
+            AddLabel("Доступно", 550, 81, 175, 18, Muted, 9F, FontStyle.Regular);
+            lblInstalled = AddLabel("—", 355, 103, 175, 25, Cream, 12F, FontStyle.Bold);
+            lblAvailable = AddLabel("—", 550, 103, 175, 25, Amber, 12F, FontStyle.Bold);
 
-            Label lblSub = new Label();
-            lblSub.Text = "Зомби-выживание в стиле Minecraft • Автообновление";
-            lblSub.Font = new Font("Consolas", 9.5F, FontStyle.Regular);
-            lblSub.ForeColor = Color.FromArgb(190, 180, 165);
-            lblSub.AutoSize = true;
-            lblSub.Location = new Point(22, 52);
-            header.Controls.Add(lblSub);
+            lblStatus = AddLabel("Готов к работе.", 355, 144, 435, 40, Muted, 10F, FontStyle.Regular);
+            AddLabel("Что нового", 355, 201, 410, 24, Cream, 10F, FontStyle.Bold);
+            txtChangelog = new TextBox {
+                Bounds = new Rectangle(355, 232, 435, 117),
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = PanelTone,
+                ForeColor = Cream,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 10F),
+                TabStop = false,
+                Text = "После проверки здесь появится описание обновления."
+            };
+            Controls.Add(txtChangelog);
 
-            // Version & status labels
-            lblVersions = new Label();
-            lblVersions.Font = new Font("Consolas", 10F, FontStyle.Bold);
-            lblVersions.ForeColor = Color.FromArgb(242, 198, 84);
-            lblVersions.Bounds = new Rectangle(22, 96, 500, 22);
-            this.Controls.Add(lblVersions);
+            progressBar = new ProgressBar {
+                Bounds = new Rectangle(355, 359, 435, 6),
+                Style = ProgressBarStyle.Continuous
+            };
+            Controls.Add(progressBar);
 
-            lblStatus = new Label();
-            lblStatus.Font = new Font("Consolas", 9.5F, FontStyle.Regular);
-            lblStatus.ForeColor = Color.FromArgb(215, 210, 200);
-            lblStatus.Bounds = new Rectangle(22, 120, 500, 22);
-            lblStatus.Text = "Готов к работе.";
-            this.Controls.Add(lblStatus);
-
-            // Changelog box
-            Label lblNotes = new Label();
-            lblNotes.Text = "Что нового в обновлении:";
-            lblNotes.Font = new Font("Consolas", 9.5F, FontStyle.Bold);
-            lblNotes.ForeColor = Color.FromArgb(185, 175, 160);
-            lblNotes.AutoSize = true;
-            lblNotes.Location = new Point(22, 150);
-            this.Controls.Add(lblNotes);
-
-            txtChangelog = new TextBox();
-            txtChangelog.Multiline = true;
-            txtChangelog.ReadOnly = true;
-            txtChangelog.ScrollBars = ScrollBars.Vertical;
-            txtChangelog.BackColor = Color.FromArgb(18, 16, 14);
-            txtChangelog.ForeColor = Color.FromArgb(230, 225, 215);
-            txtChangelog.BorderStyle = BorderStyle.FixedSingle;
-            txtChangelog.Font = new Font("Consolas", 9.5F);
-            txtChangelog.Bounds = new Rectangle(22, 172, 500, 126);
-            txtChangelog.Text = "Нажмите «Проверить», чтобы загрузить информацию о последней версии игры.";
-            this.Controls.Add(txtChangelog);
-
-            // Progress bar
-            progressBar = new ProgressBar();
-            progressBar.Bounds = new Rectangle(22, 310, 500, 18);
-            progressBar.Style = ProgressBarStyle.Continuous;
-            this.Controls.Add(progressBar);
-
-            // Buttons row
-            btnPlay = MakeButton("▶ ИГРАТЬ", 22, 342, 162, 42, Color.FromArgb(46, 125, 58));
+            btnPlay = MakeButton("Играть", 355, 383, 208, 46, Amber);
+            btnPlay.ForeColor = Ink;
             btnPlay.Click += delegate { LaunchGame(); };
-            this.Controls.Add(btnPlay);
+            Controls.Add(btnPlay);
 
-            btnUpdate = MakeButton("⬇ ОБНОВИТЬ", 192, 342, 162, 42, Color.FromArgb(168, 74, 38));
+            btnUpdate = MakeButton("Обновить игру", 574, 383, 216, 46, PanelTone);
             btnUpdate.Click += delegate { DownloadUpdate(); };
-            this.Controls.Add(btnUpdate);
+            Controls.Add(btnUpdate);
 
-            btnCheck = MakeButton("↻ Проверить", 362, 342, 82, 42, Color.FromArgb(58, 52, 46));
-            btnCheck.Font = new Font("Consolas", 8.5F, FontStyle.Bold);
+            btnCheck = MakeButton("Проверить", 355, 447, 112, 30, Ink);
             btnCheck.Click += delegate { CheckForUpdates(); };
-            this.Controls.Add(btnCheck);
+            Controls.Add(btnCheck);
 
-            btnConfig = MakeButton("⚙ Сервер", 450, 342, 72, 42, Color.FromArgb(58, 52, 46));
-            btnConfig.Font = new Font("Consolas", 8.5F, FontStyle.Bold);
+            btnConfig = MakeButton("Сервер", 475, 447, 86, 30, Ink);
             btnConfig.Click += delegate { OpenServerConfigDialog(); };
-            this.Controls.Add(btnConfig);
+            Controls.Add(btnConfig);
+
+            btnLauncher = MakeButton("Скачать новый лаунчер", 574, 447, 216, 30, Ink);
+            btnLauncher.Click += delegate { OpenLauncherDownload(); };
+            Controls.Add(btnLauncher);
+        }
+
+        private Label AddLabel(string text, int x, int y, int width, int height, Color color, float size, FontStyle style)
+        {
+            Label label = new Label {
+                Text = text,
+                Bounds = new Rectangle(x, y, width, height),
+                ForeColor = color,
+                Font = new Font("Segoe UI", size, style)
+            };
+            Controls.Add(label);
+            return label;
         }
 
         private Button MakeButton(string text, int x, int y, int w, int h, Color bg)
         {
-            Button b = new Button();
-            b.Text = text;
-            b.Bounds = new Rectangle(x, y, w, h);
-            b.BackColor = bg;
-            b.ForeColor = Color.White;
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderColor = Color.FromArgb(115, 105, 92);
-            b.FlatAppearance.BorderSize = 1;
-            b.Font = new Font("Consolas", 10.5F, FontStyle.Bold);
-            b.Cursor = Cursors.Hand;
-            return b;
+            Button button = new Button {
+                Text = text,
+                Bounds = new Rectangle(x, y, w, h),
+                BackColor = bg,
+                ForeColor = Cream,
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+                Font = new Font("Segoe UI", h > 38 ? 11F : 9F, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            button.FlatAppearance.BorderColor = Line;
+            button.FlatAppearance.BorderSize = bg == Amber ? 0 : 1;
+            button.FlatAppearance.MouseOverBackColor = bg == Amber ? Color.FromArgb(255, 208, 137) : Color.FromArgb(45, 61, 51);
+            return button;
         }
 
         private void RefreshButtons()
         {
             bool hasGame = File.Exists(localGamePath);
-            string locStr = string.IsNullOrEmpty(localVersion) ? "не установлена" : ("v" + localVersion);
-            string remStr = string.IsNullOrEmpty(remoteVersion) ? "—" : ("v" + remoteVersion);
-            lblVersions.Text = "Установлена: " + locStr + "   |   На сервере: " + remStr;
-
+            lblInstalled.Text = string.IsNullOrEmpty(localVersion) ? "Не установлено" : localVersion;
+            lblAvailable.Text = string.IsNullOrEmpty(remoteVersion) ? "—" : remoteVersion;
             btnPlay.Enabled = !isBusy && hasGame;
             btnCheck.Enabled = !isBusy && !string.IsNullOrEmpty(updateBaseUrl);
             btnConfig.Enabled = !isBusy;
+            btnUpdate.Enabled = !isBusy && !string.IsNullOrEmpty(remoteVersion);
+            btnUpdate.Text = !hasGame ? "Скачать игру" : (localVersion != remoteVersion ? "Обновить игру" : "Переустановить игру");
+            btnLauncher.Visible = remoteLauncherVersion != null && remoteLauncherVersion > LauncherVersion && LauncherDownload() != null;
+            btnLauncher.Enabled = !isBusy;
+        }
 
-            bool needsUpdate = !string.IsNullOrEmpty(remoteVersion) && (!hasGame || localVersion != remoteVersion);
-            btnUpdate.Enabled = !isBusy && !string.IsNullOrEmpty(updateBaseUrl) && !string.IsNullOrEmpty(remoteVersion);
-            btnUpdate.Text = !hasGame ? "⬇ СКАЧАТЬ" : (needsUpdate ? "⬇ ОБНОВИТЬ" : "↻ Перекачать");
-            btnUpdate.BackColor = needsUpdate
-                ? Color.FromArgb(186, 78, 36)
-                : Color.FromArgb(72, 64, 56);
+        private Uri LauncherDownload()
+        {
+            Uri baseUri;
+            if (!Uri.TryCreate(updateBaseUrl.TrimEnd('/') + "/", UriKind.Absolute, out baseUri) ||
+                baseUri.Scheme != Uri.UriSchemeHttps || remoteLauncherFile != "launcher.exe") return null;
+            return new Uri(baseUri, remoteLauncherFile);
+        }
+
+        private void OpenLauncherDownload()
+        {
+            Uri download = LauncherDownload();
+            if (download == null) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = download.AbsoluteUri, UseShellExecute = true });
+                lblStatus.Text = "Откройте скачанный лаунчер, чтобы начать им пользоваться.";
+            }
+            catch (Exception ex)
+            {
+                lblStatus.ForeColor = Error;
+                lblStatus.Text = "Не удалось открыть скачивание: " + ex.Message;
+            }
         }
 
         private void CheckForUpdates()
@@ -251,13 +315,13 @@ namespace DeadBlockLauncher
 
             isBusy = true;
             progressBar.Value = 0;
-            lblStatus.ForeColor = Color.FromArgb(220, 215, 200);
+            lblStatus.ForeColor = Muted;
             lblStatus.Text = "Проверка обновлений...";
             RefreshButtons();
 
             WebClient wc = new WebClient();
             wc.Encoding = Encoding.UTF8;
-            wc.Headers.Add("User-Agent", "DeadBlockLauncher/1.0");
+            wc.Headers.Add("User-Agent", "DeadBlockLauncher/2.0");
             wc.DownloadStringCompleted += delegate(object sender, DownloadStringCompletedEventArgs e)
             {
                 wc.Dispose();
@@ -265,7 +329,7 @@ namespace DeadBlockLauncher
 
                 if (e.Error != null)
                 {
-                    lblStatus.ForeColor = Color.FromArgb(245, 115, 95);
+                    lblStatus.ForeColor = Error;
                     lblStatus.Text = "Нет связи с сервером обновлений. Можно играть офлайн.";
                     if (File.Exists(localGamePath))
                     {
@@ -273,7 +337,7 @@ namespace DeadBlockLauncher
                     }
                     else
                     {
-                        txtChangelog.Text = "Ошибка подключения к серверу:\r\n" + e.Error.Message + "\r\n\r\nПроверьте адрес через кнопку «⚙ Сервер».";
+                        txtChangelog.Text = "Ошибка подключения к серверу:\r\n" + e.Error.Message + "\r\n\r\nПроверьте адрес через кнопку «Сервер».";
                     }
                     RefreshButtons();
                     return;
@@ -282,13 +346,16 @@ namespace DeadBlockLauncher
                 string json = e.Result ?? "";
                 remoteVersion = ExtractJsonString(json, "version");
                 string rFile = ExtractJsonString(json, "file");
-                if (!string.IsNullOrEmpty(rFile)) remoteFile = rFile;
+                remoteFile = Regex.IsMatch(rFile, @"^[a-zA-Z0-9._-]+\.html$") ? rFile : "game.html";
+                remoteHash = ExtractJsonString(json, "gameSha256");
+                remoteLauncherFile = ExtractJsonString(json, "launcherFile");
+                Version.TryParse(ExtractJsonString(json, "launcherVersion"), out remoteLauncherVersion);
                 remoteChangelog = ExtractJsonString(json, "changelog").Replace("\\n", "\r\n");
                 string date = ExtractJsonString(json, "date");
 
                 if (string.IsNullOrEmpty(remoteVersion))
                 {
-                    lblStatus.ForeColor = Color.FromArgb(245, 115, 95);
+                    lblStatus.ForeColor = Error;
                     lblStatus.Text = "Файл version.json не найден по указанному адресу.";
                     RefreshButtons();
                     return;
@@ -298,17 +365,17 @@ namespace DeadBlockLauncher
 
                 if (!File.Exists(localGamePath))
                 {
-                    lblStatus.ForeColor = Color.FromArgb(245, 195, 75);
-                    lblStatus.Text = "Игра готова к загрузке! Нажмите «⬇ СКАЧАТЬ».";
+                    lblStatus.ForeColor = Amber;
+                    lblStatus.Text = "Игра готова к загрузке! Нажмите «Скачать игру».";
                 }
                 else if (localVersion != remoteVersion)
                 {
-                    lblStatus.ForeColor = Color.FromArgb(255, 185, 65);
-                    lblStatus.Text = "Доступно новое обновление v" + remoteVersion + "! Нажмите «⬇ ОБНОВИТЬ».";
+                    lblStatus.ForeColor = Amber;
+                    lblStatus.Text = "Доступно новое обновление v" + remoteVersion + "! Нажмите «Обновить игру».";
                 }
                 else
                 {
-                    lblStatus.ForeColor = Color.FromArgb(115, 230, 125);
+                    lblStatus.ForeColor = Good;
                     lblStatus.Text = "Установлена последняя версия игры ✓";
                 }
 
@@ -323,7 +390,7 @@ namespace DeadBlockLauncher
             catch (Exception ex)
             {
                 isBusy = false;
-                lblStatus.ForeColor = Color.FromArgb(245, 115, 95);
+                lblStatus.ForeColor = Error;
                 lblStatus.Text = "Некорректный адрес сервера: " + ex.Message;
                 RefreshButtons();
             }
@@ -335,13 +402,13 @@ namespace DeadBlockLauncher
 
             isBusy = true;
             progressBar.Value = 0;
-            lblStatus.ForeColor = Color.FromArgb(245, 200, 90);
+            lblStatus.ForeColor = Amber;
             lblStatus.Text = "Скачивание версии v" + remoteVersion + "...";
             RefreshButtons();
 
-            string tempPath = localGamePath + ".tmp";
+            string tempPath = localGamePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             WebClient wc = new WebClient();
-            wc.Headers.Add("User-Agent", "DeadBlockLauncher/1.0");
+            wc.Headers.Add("User-Agent", "DeadBlockLauncher/2.0");
             wc.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs ev)
             {
                 if (ev.ProgressPercentage >= 0 && ev.ProgressPercentage <= 100)
@@ -352,12 +419,12 @@ namespace DeadBlockLauncher
             wc.DownloadFileCompleted += delegate(object s, System.ComponentModel.AsyncCompletedEventArgs ev)
             {
                 wc.Dispose();
-                isBusy = false;
 
                 if (ev.Error != null)
                 {
+                    isBusy = false;
                     if (File.Exists(tempPath)) File.Delete(tempPath);
-                    lblStatus.ForeColor = Color.FromArgb(245, 115, 95);
+                    lblStatus.ForeColor = Error;
                     lblStatus.Text = "Ошибка загрузки: " + ev.Error.Message;
                     RefreshButtons();
                     return;
@@ -365,19 +432,31 @@ namespace DeadBlockLauncher
 
                 try
                 {
-                    if (File.Exists(localGamePath)) File.Delete(localGamePath);
-                    File.Move(tempPath, localGamePath);
+                    if (remoteHash.Length > 0)
+                    {
+                        using (SHA256 sha = SHA256.Create())
+                        using (FileStream downloaded = File.OpenRead(tempPath))
+                        {
+                            string actual = BitConverter.ToString(sha.ComputeHash(downloaded)).Replace("-", "");
+                            if (!actual.Equals(remoteHash, StringComparison.OrdinalIgnoreCase))
+                                throw new IOException("Контрольная сумма не совпала. Попробуйте скачать игру снова.");
+                        }
+                    }
+                    if (File.Exists(localGamePath)) File.Replace(tempPath, localGamePath, null);
+                    else File.Move(tempPath, localGamePath);
                     File.WriteAllText(localVerPath, remoteVersion, Encoding.UTF8);
                     localVersion = remoteVersion;
                     progressBar.Value = 100;
-                    lblStatus.ForeColor = Color.FromArgb(115, 230, 125);
+                    lblStatus.ForeColor = Good;
                     lblStatus.Text = "Обновление v" + localVersion + " установлено! Можно играть ✓";
                 }
                 catch (Exception ex)
                 {
-                    lblStatus.ForeColor = Color.FromArgb(245, 115, 95);
-                    lblStatus.Text = "Ошибка сохранения файла: " + ex.Message;
+                    lblStatus.ForeColor = Error;
+                    lblStatus.Text = "Не удалось установить игру: " + ex.Message;
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
                 }
+                isBusy = false;
                 RefreshButtons();
             };
 
@@ -389,7 +468,7 @@ namespace DeadBlockLauncher
             catch (Exception ex)
             {
                 isBusy = false;
-                lblStatus.ForeColor = Color.FromArgb(245, 115, 95);
+                lblStatus.ForeColor = Error;
                 lblStatus.Text = "Ошибка адреса загрузки: " + ex.Message;
                 RefreshButtons();
             }
@@ -409,7 +488,7 @@ namespace DeadBlockLauncher
                     FileName = localGamePath,
                     UseShellExecute = true
                 });
-                lblStatus.ForeColor = Color.FromArgb(115, 230, 125);
+                lblStatus.ForeColor = Good;
                 lblStatus.Text = "Игра открыта в браузере!";
             }
             catch (Exception ex)
@@ -427,7 +506,7 @@ namespace DeadBlockLauncher
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
             dlg.MaximizeBox = false;
             dlg.MinimizeBox = false;
-            dlg.BackColor = Color.FromArgb(30, 27, 24);
+            dlg.BackColor = Ink;
             dlg.ForeColor = Color.White;
 
             Label lbl = new Label();
@@ -439,12 +518,12 @@ namespace DeadBlockLauncher
             TextBox tb = new TextBox();
             tb.Text = updateBaseUrl;
             tb.Font = new Font("Consolas", 9.5F);
-            tb.BackColor = Color.FromArgb(18, 16, 14);
+            tb.BackColor = PanelTone;
             tb.ForeColor = Color.White;
             tb.Bounds = new Rectangle(16, 56, 422, 26);
             dlg.Controls.Add(tb);
 
-            Button ok = MakeButton("Сохранить и проверить", 16, 98, 220, 34, Color.FromArgb(46, 125, 58));
+            Button ok = MakeButton("Сохранить и проверить", 16, 98, 220, 34, PanelTone);
             ok.Click += delegate
             {
                 updateBaseUrl = NormalizeUrl(tb.Text);
@@ -454,7 +533,7 @@ namespace DeadBlockLauncher
             };
             dlg.Controls.Add(ok);
 
-            Button cancel = MakeButton("Отмена", 338, 98, 100, 34, Color.FromArgb(65, 58, 52));
+            Button cancel = MakeButton("Отмена", 338, 98, 100, 34, Ink);
             cancel.Click += delegate { dlg.Close(); };
             dlg.Controls.Add(cancel);
 

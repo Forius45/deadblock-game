@@ -1148,10 +1148,10 @@ html, body {
   }
 }
 
-.radio-panel { text-align: left; max-width: min(520px, 96vw); }
+.radio-panel { text-align: left; max-width: min(520px, 96vw); max-height: 92vh; overflow: auto; }
 .radio-panel p { color: #c8bda9; margin: 10px 0; }
 .radio-panel label { display: block; font-size: 13px; margin: 12px 0 4px; }
-.radio-panel input { width: 100%; min-width: 0; padding: 8px 10px; color: #f2e6cc; background: #211f1a;
+.radio-panel input, .radio-panel textarea { width: 100%; min-width: 0; padding: 8px 10px; color: #f2e6cc; background: #211f1a;
   border: 1px solid #83745b; border-radius: 2px; font: inherit; }
 .radio-join { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; }
 .radio-join label { grid-column: 1 / -1; }
@@ -1167,3 +1167,16 @@ html, body {
 #pause-room { margin-bottom: 12px; color: #f0c254; }
 #pause-room-code { user-select: text; width: 8ch; padding: 4px; font: inherit; text-align: center;
   background: #211f1a; border: 1px solid #83745b; color: #f2e6cc; }
+
+.radio-panel textarea { resize: vertical; min-height: 3.2em; user-select: text; }
+.radio-panel textarea:focus-visible { outline: 2px solid #f0c254; outline-offset: 2px; }
+.radio-section { margin-top: 14px; padding-top: 9px; border-top: 1px solid #595248; }
+.radio-section summary { cursor: pointer; color: #c8bda9; margin-bottom: 4px; }
+.radio-section > button, #net-answer-box button { margin-top: 6px; }
+#net-status:empty, #host-status:empty { display: none; }
+#host-answer-code { margin-bottom: 6px; }
+
+#menu-invite .radio-actions:last-child { margin-top: 12px; }
+
+#launcher-download { display: inline-block; margin-top: 14px; font-size: 13px; color: #f0c254; }
+#launcher-download:hover, #launcher-download:focus-visible { color: #ffe3a7; }

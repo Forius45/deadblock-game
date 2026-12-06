@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,12 +48,21 @@ if (fs.existsSync(infoPath)) {
   }
 }
 
+const launcherPath = path.join(__dirname, 'Лаунчер_МёртвыйБлок.exe');
+const launcher = info.launcherVersion && fs.existsSync(launcherPath) ? fs.readFileSync(launcherPath) : null;
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const versionManifest = JSON.stringify(
   {
     version: info.version || '1.0.0',
-    date: new Date().toISOString().slice(0, 10),
+    date: new Date().toLocaleDateString('sv-SE'),
     file: 'game.html',
     sizeKb: Math.round(Buffer.byteLength(html, 'utf8') / 1024),
+    gameSha256: sha256(html),
+    ...(launcher ? {
+      launcherVersion: info.launcherVersion,
+      launcherFile: 'launcher.exe',
+      launcherSha256: sha256(launcher),
+    } : {}),
     changelog: info.changelog || '',
   },
   null,
@@ -65,11 +75,13 @@ for (const dir of [releaseDir, docsDir]) {
   fs.writeFileSync(path.join(dir, 'game.html'), html, 'utf8');
   fs.writeFileSync(path.join(dir, 'index.html'), html, 'utf8');
   fs.writeFileSync(path.join(dir, 'version.json'), versionManifest, 'utf8');
+  if (launcher) fs.writeFileSync(path.join(dir, 'launcher.exe'), launcher);
 }
 
 // Also place version.json and game.html in dist/ so local server & dist/ uploads work with the launcher too!
 fs.writeFileSync(path.join(distDir, 'game.html'), html, 'utf8');
 fs.writeFileSync(path.join(distDir, 'version.json'), versionManifest, 'utf8');
+if (launcher) fs.writeFileSync(path.join(distDir, 'launcher.exe'), launcher);
 
 const kb = (fs.statSync(rootOut).size / 1024).toFixed(1);
 console.log(`Готово! Версия ${info.version} (${kb} КБ) собрана в МёртвыйБлок.html, release/ и docs/`);
