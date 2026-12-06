@@ -12,8 +12,16 @@ import {
   createBreakStageTextures,
   createItemIcons,
 } from './textures.js';
+import { VehicleFleet } from './vehicles.js';
+import {
+  FACE_PRESETS,
+  createAvatar,
+  obstacleTop,
+  renderFacePortrait,
+  walkAxis,
+} from './player-body.js';
 import { VoxelWorld } from './world.js';
-import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND } from './city.js';
+import { CITY_BASE, CITY_GROUND } from './city.js';
 import { ParticleSystem, ZombieManager } from './zombies.js';
 import { DropManager } from './drops.js';
 import { AtmosphereSystem, renderMinimap } from './atmosphere.js';
@@ -69,6 +77,15 @@ const el = {
   heldName: document.getElementById('held-name'),
   ammoDisplay: document.getElementById('ammo-display'),
   reloadMsg: document.getElementById('reload-msg'),
+  vehicleHud: document.getElementById('vehicle-hud'),
+  vehGear: document.getElementById('veh-gear'),
+  vehSpeed: document.getElementById('veh-speed'),
+  vehEngine: document.getElementById('veh-engine'),
+  vehLights: document.getElementById('veh-lights'),
+  vehFuelFill: document.getElementById('veh-fuel-fill'),
+  vehFuelVal: document.getElementById('veh-fuel-val'),
+  vehCondFill: document.getElementById('veh-cond-fill'),
+  vehCondVal: document.getElementById('veh-cond-val'),
   hotbar: document.getElementById('hotbar'),
   clickLockBanner: document.getElementById('click-lock-banner'),
 
@@ -83,6 +100,10 @@ const el = {
   charPoints: document.getElementById('char-points'),
   profList: document.getElementById('prof-list'),
   traitList: document.getElementById('trait-list'),
+  charFacePicker: document.getElementById('char-face-picker'),
+  settingsFacePicker: document.getElementById('settings-face-picker'),
+  faceSelect: document.getElementById('face-select'),
+  currentFace: document.getElementById('current-face'),
   btnCharBack: document.getElementById('btn-char-back'),
   btnCharStart: document.getElementById('btn-char-start'),
 
@@ -141,6 +162,8 @@ scene.fog = new THREE.FogExp2(0x79a8ff, 0.014);
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 128);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
+const chaseCamera = new THREE.PerspectiveCamera();
+let renderCamera = camera;
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -232,20 +255,28 @@ scene.add(crackBox);
 const atlas = createBlockAtlas();
 const itemIcons = createItemIcons(atlas.canvas);
 const world = new VoxelWorld(scene, atlas.texture);
+const fleet = new VehicleFleet(scene,world);
+const avatar = createAvatar();
+scene.add(avatar);
+const eye = new THREE.Vector3();
 const particles = new ParticleSystem(scene);
 const atmosphere = new AtmosphereSystem(scene);
 const viewModel = new ViewModel3D(atlas.canvas);
 const dropMgr = new DropManager(scene, world, atlas.canvas, itemIcons, viewModel);
 const zombieMgr = new ZombieManager(scene, world, particles);
+zombieMgr.vehicles = fleet;
 const inventory = new Inventory();
 const pz = new ZomboidState();
 
 let selectedProf = 'firefighter';
 let selectedTraits = new Set();
+let selectedFace = 0;
 let activeInvTab = 'inv';
 let heliSoundTimer = 0;
 let forageCooldown = 0;
 let sneakXpTimer = 0;
+let screechCooldown = 0;
+let hornCooldown = 0;
 
 // ---------------- GAME STATE ----------------
 let settings = loadSettings();
@@ -263,6 +294,9 @@ let mouseRightDown = false;
 const playerDefaults = {
   yaw: 0,
   pitch: 0,
+  cameraMode: 0, // 0 = 1st person, 1 = 3rd person rear, 2 = 3rd person front (face view)
+  thirdPerson: false,
+  face: 0,
   onGround: false,
   hp: 100,
   hunger: 100,
@@ -358,6 +392,37 @@ function setInvTab(tabName) {
   else if (tabName === 'skills') renderSkillsPanel();
 }
 
+function renderFacePicker(container, activeFace, onSelect) {
+  if (!container) return;
+  container.innerHTML = '';
+  for (const preset of FACE_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `face-card${preset.id === activeFace ? ' selected' : ''}`;
+    const canvas = document.createElement('canvas');
+    canvas.width = 48;
+    canvas.height = 48;
+    renderFacePortrait(canvas, preset.id);
+    const label = document.createElement('span');
+    label.textContent = preset.name;
+    btn.append(canvas, label);
+    btn.addEventListener('click', () => onSelect(preset.id));
+    container.appendChild(btn);
+  }
+}
+
+function setPlayerFace(faceIndex, notify = false) {
+  const safe = ((Number(faceIndex) % FACE_PRESETS.length) + FACE_PRESETS.length) % FACE_PRESETS.length;
+  player.face = safe;
+  selectedFace = safe;
+  avatar.setFace(safe);
+  if (el.currentFace) el.currentFace.value = String(safe);
+  if (el.faceSelect) el.faceSelect.value = String(safe);
+  if (notify) {
+    showToast(`Лицо персонажа: ${FACE_PRESETS[safe].name}`);
+  }
+}
+
 function renderCharCreate() {
   let pts = 4;
   for (const tid of selectedTraits) {
@@ -400,6 +465,12 @@ function renderCharCreate() {
     });
     el.traitList.appendChild(card);
   }
+
+  renderFacePicker(el.charFacePicker, selectedFace, (id) => {
+    selectedFace = id;
+    if (el.faceSelect) el.faceSelect.value = String(id);
+    renderCharCreate();
+  });
 }
 
 function setAppState(nextState) {
@@ -407,7 +478,9 @@ function setAppState(nextState) {
   hideAllScreens();
   clearInput();
 
+  if (nextState !== 'playing') sound.engine(null);
   if (nextState === 'menu') {
+    avatar.visible = false;
     el.hud.classList.add('hidden');
     el.menuMain.classList.remove('hidden');
     el.btnContinue.classList.toggle('hidden', !hasSaveGame());
@@ -434,6 +507,17 @@ function setAppState(nextState) {
     setInvTab(activeInvTab);
     exitPointerLockSafe();
   } else if (nextState === 'settings') {
+    const inSession = settingsReturnTo === 'paused';
+    document.querySelector('#current-face-row').hidden = !inSession;
+    if (el.currentFace) el.currentFace.value = String(player.face);
+    if (inSession) {
+      const refreshSettingsFaces = () =>
+        renderFacePicker(el.settingsFacePicker, player.face, (id) => {
+          setPlayerFace(id, true);
+          refreshSettingsFaces();
+        });
+      refreshSettingsFaces();
+    }
     el.optSensitivity.value = settings.sensitivity.toFixed(1);
     el.valSensitivity.textContent = settings.sensitivity.toFixed(1);
     el.optVolume.value = Math.round(settings.volume * 100);
@@ -502,6 +586,8 @@ function resetSession() {
   sound.init();
   particles.clear();
   dropMgr.clear();
+  fleet.clear();
+  avatar.visible = false;
   zombieMgr.clearAll();
   Object.assign(player, playerDefaults);
   player.vel.set(0, 0, 0);
@@ -527,6 +613,7 @@ function resetSession() {
 
 function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTraits)) {
   resetSession();
+  setPlayerFace(el.faceSelect ? Number(el.faceSelect.value) : selectedFace);
   pz.reset(profId, traitArr);
   const seed = Math.floor(Math.random() * 900000) + 10000;
   world.generate(seed, null, 8, 8);
@@ -559,7 +646,7 @@ function continueSavedGame() {
   }
   resetSession();
   const saved = data.player;
-  world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, data.generatorVersion ?? 1);
+  world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, data.generatorVersion ?? 1, data.vehicles?.moved);
   inventory.deserialize(data.inventory);
   dropMgr.restore(data.drops);
   if (data.pz) pz.deserialize(data.pz);
@@ -582,6 +669,11 @@ function continueSavedGame() {
   player.infected = pz.hasInfectedWound();
   player.crouching = Boolean(saved.crouching);
   player.flashlightOn = Boolean(saved.flashlightOn);
+  const loadedFace = Number.isInteger(saved.face) && saved.face >= 0 && saved.face < FACE_PRESETS.length ? saved.face : 0;
+  setPlayerFace(loadedFace);
+  player.cameraMode = [0, 1, 2].includes(saved.cameraMode) ? saved.cameraMode : (saved.thirdPerson ? 1 : 0);
+  player.thirdPerson = player.cameraMode !== 0;
+  fleet.restore(data.vehicles, player.pos);
   atmosphere.setWeather(data.weatherId, data.weatherRemaining);
   for (const [key, hits] of Object.entries(data.blockDamage || {})) {
     if (/^-?\d+,\d+,-?\d+$/.test(key) && Number.isInteger(hits) && hits > 0) world.blockDamage.set(key, hits);
@@ -592,14 +684,14 @@ function continueSavedGame() {
   worldStats.kills = data.worldStats?.kills ?? 0;
   worldStats.blocksMined = data.worldStats?.blocksMined ?? 0;
   worldStats.announcedNight = data.worldStats?.announcedNight ?? worldStats.timeOfDay > 0.72;
-  baseWaypoint = data.baseWaypoint || (world.generatorVersion === CITY_GENERATOR_VERSION ? { ...CITY_BASE } : { x: -8, z: -8 });
+  baseWaypoint = data.baseWaypoint || (world.generatorVersion >= 2 ? { ...CITY_BASE } : { x: -8, z: -8 });
 
   // Respawn some nearby zombies across the infinite world
   for (let i = 0; i < 6; i++) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 20 + Math.random() * 16;
     zombieMgr.spawnZombie(player.pos.x + Math.cos(angle) * dist, player.pos.z + Math.sin(angle) * dist,
-      Math.random() < 0.25, world.generatorVersion === CITY_GENERATOR_VERSION ? CITY_GROUND + 1 : player.pos.y);
+      Math.random() < 0.25, world.generatorVersion >= 2 ? CITY_GROUND + 1 : player.pos.y);
   }
 
   resumePlay();
@@ -614,6 +706,7 @@ function performSave(silent = false) {
     modifiedBlocks: world.getModifiedBlocksObject(),
     inventory: inventory.serialize(),
     drops: dropMgr.serialize(),
+    vehicles: fleet.serialize(),
     blockDamage: Object.fromEntries(world.blockDamage),
     player: {
       x: player.pos.x,
@@ -621,6 +714,9 @@ function performSave(silent = false) {
       z: player.pos.z,
       yaw: player.yaw,
       pitch: player.pitch,
+      face: player.face,
+      cameraMode: player.cameraMode,
+      thirdPerson: player.thirdPerson,
       hp: player.hp,
       hunger: player.hunger,
       thirst: player.thirst,
@@ -995,22 +1091,7 @@ function renderSkillsPanel() {
 
 // ---------------- PLAYER COLLISION & PHYSICS ----------------
 function playerCollides(x, y, z) {
-  const hw = 0.29;
-  const h = 1.78;
-  const minX = Math.floor(x - hw);
-  const maxX = Math.floor(x + hw);
-  const minY = Math.floor(y);
-  const maxY = Math.floor(y + h);
-  const minZ = Math.floor(z - hw);
-  const maxZ = Math.floor(z + hw);
-  for (let bx = minX; bx <= maxX; bx++) {
-    for (let by = minY; by <= maxY; by++) {
-      for (let bz = minZ; bz <= maxZ; bz++) {
-        if (world.isSolid(bx, by, bz)) return true;
-      }
-    }
-  }
-  return false;
+  return obstacleTop(world,x,y,z) !== -Infinity || fleet.touches(x,y,z);
 }
 
 function blockOverlapsPlayer(bx, by, bz) {
@@ -1132,7 +1213,7 @@ function fireGun(item) {
   // Gunshot noise alerts zombies!
   zombieMgr.alertNear(player.pos, 46);
 
-  const origin = camera.position.clone();
+  const origin = eye.clone();
   const baseDir = getCameraDir();
   // Tracer starts slightly down-right from eye (muzzle position in world space)
   const rightVec = new THREE.Vector3(1, 0, 0).applyEuler(camera.rotation);
@@ -1209,7 +1290,7 @@ function tryMeleeAttack(item, target) {
   const fatiguePenalty = player.fatigue < 25 ? 0.7 : 1.0;
   const skillMult = 1 + pz.getSkillLevel('melee') * 0.10 + (pz.hasTrait('strong') ? 0.15 : 0);
   const dmg = Math.round((item?.damage || 16) * fatiguePenalty * skillMult);
-  const origin = camera.position.clone();
+  const origin = eye.clone();
   const dir = getCameraDir();
   const zHit = target ?? findMeleeTarget(origin, dir, range);
   if (zHit) {
@@ -1259,7 +1340,10 @@ function tryForage() {
   else { foundId = 'antibiotics'; foundAmt = 1; }
 
   const dir = getCameraDir();
-  dropMgr.spawn(foundId, foundAmt, player.pos.x + dir.x * 0.9, player.pos.y + 0.5, player.pos.z + dir.z * 0.9, { notify: true });
+  const start = player.pos.clone(); start.y += .5;
+  const reach = world.raycast(start,dir,.9,true);
+  start.addScaledVector(dir,reach ? Math.max(0,reach.dist-.18) : .9);
+  dropMgr.spawn(foundId, foundAmt, start.x,start.y,start.z, { notify: true });
   gainSkillXp('foraging', 18);
   sound.pickup();
   showToast(`🌿 Найдено при поиске: ${ITEMS[foundId].name} x${foundAmt}`);
@@ -1287,7 +1371,7 @@ function trySleep(bed = null) {
     ? world.isUnderRoof(bed.x + 0.5, bed.y, bed.z + 0.5)
     : player.underRoof || player.nearCampfire;
   if (!sheltered) {
-    showToast(bed ? 'Поставьте спальник под крышей.' : 'Для отдыха найдите крышу или костёр.');
+    showToast(bed ? 'Поставьте кровать под крышей.' : 'Для отдыха найдите крышу или костёр.');
     return;
   }
   if (player.fatigue > 88) {
@@ -1319,7 +1403,9 @@ function breakBlock(x, y, z, blockId) {
   const info = BLOCK_INFO[blockId];
   if (world.getBlock(x, y, z) !== blockId || !info || !Number.isFinite(info.hardness)) return;
 
-  if (info.isDoor) {
+  if (info.isBed) {
+    world.breakBed(x,y,z);
+  } else if (info.isDoor) {
     world.breakDoorPair(x, y, z);
   } else {
     world.setBlock(x, y, z, BLOCK.AIR);
@@ -1344,6 +1430,25 @@ function breakBlock(x, y, z, blockId) {
   }
 }
 
+function updateDrops(dt, manual = false) {
+  let pickedUp = false;
+  dropMgr.update(dt, player.pos, inventory, (itemId, count, notify) => {
+    pickedUp = true;
+    if ((notify || manual) && ITEMS[itemId]) {
+      showToast(`Подобрано: ${ITEMS[itemId].name} x${count}`);
+    }
+  }, manual, !fleet.driver);
+  if (manual && !pickedUp) showToast('Рядом нет доступной добычи или рюкзак полон.');
+  if (pickedUp) {
+    updateHotbarUI();
+    updateWeaponHUD();
+    if (appState === 'inventory') {
+      if (activeInvTab === 'inv') renderInventoryModal();
+      if (activeInvTab === 'health') renderHealthPanel();
+    }
+  }
+}
+
 function dropItem(index) {
   const slot = inventory.slots[index];
   if (!slot) return;
@@ -1360,12 +1465,32 @@ function dropItem(index) {
 
 function handleRightClick() {
   if (appState !== 'playing') return;
-  const origin = camera.position.clone();
+  const origin = eye.clone();
   const dir = getCameraDir();
   const hit = world.raycast(origin, dir, 5.0);
 
   // 1a. Toggle full 2-block-tall Minecraft Door if looking at either half!
   const item = inventory.getSelectedItem();
+
+  // 1a2. Hammer repairs a nearby damaged vehicle using 1 Metal scrap (Project Zomboid Mechanics!)
+  if (item?.canRepair) {
+    const repairCar = fleet.nearest(player.pos, 3.2);
+    if (repairCar && repairCar.condition < 100 && (!hit || hit.dist > 2.2)) {
+      if (inventory.countItem('metal') >= 1) {
+        inventory.removeItem('metal', 1);
+        fleet.repair(repairCar, 25);
+        gainSkillXp('carpentry', 18);
+        player.swingT = 0.8;
+        sound.craft();
+        particles.burst(new THREE.Vector3(repairCar.x, repairCar.y + 1.0, repairCar.z), 0xe6b84c, 10, 2.5);
+        updateHotbarUI();
+        showToast(`Машина отремонтирована: кузов ${Math.round(repairCar.condition)}%`);
+      } else {
+        showToast('Для ремонта машины нужен 1 Металлолом!');
+      }
+      return;
+    }
+  }
 
   // 1b. Hammer repairs damaged barricades/doors OR boards up GLASS windows with Planks + Nails!
   if (hit && item?.canRepair) {
@@ -1422,7 +1547,7 @@ function handleRightClick() {
   }
 
   // 1c. Sleep in Bed (ПКМ по кровати!)
-  if (hit && hit.blockId === BLOCK.BED) {
+  if (hit && BLOCK_INFO[hit.blockId]?.isBed) {
     trySleep(hit);
     return;
   }
@@ -1449,7 +1574,17 @@ function handleRightClick() {
       return;
     }
 
-    if (item.id === 'door') {
+    const occupied = (x,y,z) => blockOverlapsPlayer(x,y,z) || zombieMgr.occupiesBlock(x,y,z) ||
+      fleet.touches(x+.5,y,z+.5,.5,1);
+    if (fleet.touches(px+.5,py,pz+.5,.5,1)) return;
+    if (item.blockId === BLOCK.BED) {
+      const dx = Math.abs(dir.x) > Math.abs(dir.z) ? Math.sign(dir.x) : 0;
+      const dz = dx ? 0 : (Math.sign(dir.z) || -1);
+      if (!world.placeBed(px,py,pz,dx,dz,occupied)) {
+        showToast('Для кровати нужны две свободные клетки подряд с опорой под обеими.');
+        return;
+      }
+    } else if (item.id === 'door') {
       if (blockOverlapsPlayer(px, py + 1, pz) || zombieMgr.occupiesBlock(px, py + 1, pz)) return;
       if (!world.placeDoor(px, py, pz)) {
         showToast('Для двери нужно 2 свободных блока по высоте!');
@@ -1780,7 +1915,7 @@ function updateDayNight(dt) {
   }
 
   // Roof shelter & campfire warmth checks for weather protection!
-  player.underRoof = world.isUnderRoof(player.pos.x, player.pos.y, player.pos.z);
+  player.underRoof = Boolean(fleet.driver) || world.isUnderRoof(player.pos.x, player.pos.y, player.pos.z);
   if (player.nearCampfire !== nearCampfire) {
     player.nearCampfire = nearCampfire;
     if (appState === 'inventory' && activeInvTab === 'inv') renderInventoryModal();
@@ -1822,7 +1957,7 @@ function tick(now) {
     atmosphere.update(dt, player.pos, 1, 0);
     camera.position.set(
       player.pos.x + Math.cos(worldStats.menuAngle) * 20,
-      Math.max(world.generatorVersion === CITY_GENERATOR_VERSION ? 23 : 14.5, player.pos.y + 6.5),
+      Math.max(world.generatorVersion >= 2 ? 23 : 14.5, player.pos.y + 6.5),
       player.pos.z + Math.sin(worldStats.menuAngle) * 20
     );
     camera.lookAt(player.pos);
@@ -1831,12 +1966,86 @@ function tick(now) {
   }
 
   if (appState === 'gameover') {
-    renderer.render(scene, camera);
+    renderer.render(scene, renderCamera);
     return;
   }
 
   // Keep world LIVE even when inventory, health panel, pause, or settings menus are open!
-  const inControl = appState === 'playing' && pointerLocked;
+  const controlsActive = appState === 'playing' && pointerLocked;
+  if (screechCooldown > 0) screechCooldown = Math.max(0, screechCooldown - dt);
+  if (hornCooldown > 0) hornCooldown = Math.max(0, hornCooldown - dt);
+  fleet.sync(player.pos);
+  const driving = fleet.driver;
+  const inControl = controlsActive && !driving;
+  if (driving) {
+    const throttle = Number(Boolean(keys.KeyW || keys.ArrowUp)) - Number(Boolean(keys.KeyS || keys.ArrowDown));
+    const steer = Number(Boolean(keys.KeyD || keys.ArrowRight)) - Number(Boolean(keys.KeyA || keys.ArrowLeft));
+    const wasEngineOn = driving.engineOn;
+    const braking = !controlsActive || Boolean(keys.Space);
+    player.yaw += fleet.drive(dt, controlsActive ? throttle : 0, controlsActive ? steer : 0, braking);
+    if (!wasEngineOn && driving.engineOn) sound.carStart();
+    if (driving.lastCrashImpact > 0) {
+      sound.carCrash();
+      player.screenShake = Math.max(player.screenShake, Math.min(0.45, driving.lastCrashImpact * 0.03));
+      particles.burst(
+        new THREE.Vector3(driving.x - Math.sin(driving.yaw) * 1.8, driving.y + 0.75, driving.z - Math.cos(driving.yaw) * 1.8),
+        0xffc857,
+        12,
+        4.2
+      );
+      zombieMgr.alertNear(player.pos, 32);
+      if (driving.lastCrashImpact > 11.5) {
+        handlePlayerDamage(Math.round((driving.lastCrashImpact - 10) * 3.5), 'Вы погибли в автокатастрофе.');
+        if (player.hp <= 0) return;
+      }
+    }
+    if (controlsActive && keys.Space && Math.abs(driving.speed) > 5.0 && screechCooldown <= 0) {
+      screechCooldown = 0.28;
+      sound.tireScreech();
+    }
+    player.pos.set(driving.x, driving.y + 0.001, driving.z);
+    player.vel.set(0, 0, 0);
+    if (appState === 'playing') sound.engine(driving.engineOn ? driving.speed : null);
+    if (driving.engineOn) {
+      driving.noiseTimer = (driving.noiseTimer || 0) - dt;
+      if (driving.noiseTimer <= 0) {
+        zombieMgr.alertNear(player.pos, 10 + Math.abs(driving.speed) * 1.7);
+        driving.noiseTimer = 1;
+      }
+    }
+    for (const zombie of [...zombieMgr.zombies]) {
+      const p = zombie.group.position;
+      if (Math.abs(driving.speed) < 2.0 || zombie.hitFlash > 0 || fleet.touches(p.x, p.y, p.z, 0.34) !== driving) continue;
+      const spd = Math.abs(driving.speed);
+      const push = new THREE.Vector3(-Math.sin(driving.yaw), 0, -Math.cos(driving.yaw)).multiplyScalar(Math.sign(driving.speed) * Math.min(2.6, 1.1 + spd * 0.14));
+      if (!zombie.isBrute && spd >= 2.2) zombie.knockdownTimer = Math.max(zombie.knockdownTimer, 3.2);
+      zombieMgr.damageZombie(zombie, Math.round(spd * 7.5), null, push, onZombieKilled);
+      fleet.damage(driving, spd > 7 ? 2 : 1);
+      driving.speed *= spd > 8 ? 0.84 : 0.72;
+    }
+  } else {
+    sound.engine(null);
+  }
+
+  // Update Project Zomboid Vehicle Dashboard HUD
+  if (el.vehicleHud) {
+    el.vehicleHud.classList.toggle('hidden', !driving || appState !== 'playing');
+    if (driving) {
+      const kmh = Math.round(Math.abs(driving.speed) * 3.6);
+      el.vehSpeed.textContent = String(kmh);
+      el.vehGear.textContent = !driving.engineOn ? 'P' : driving.speed < -0.25 ? 'R' : driving.speed > 0.25 ? 'D' : 'N';
+      el.vehEngine.textContent = `Двиг [N]: ${driving.engineOn ? 'ВКЛ' : 'ВЫКЛ'}`;
+      el.vehEngine.classList.toggle('on', Boolean(driving.engineOn));
+      el.vehLights.textContent = `Фары [F]: ${driving.headlights ? 'ВКЛ' : 'ВЫКЛ'}`;
+      el.vehLights.classList.toggle('on', Boolean(driving.headlights));
+      const fuelPct = Math.round(driving.fuel);
+      const condPct = Math.round(driving.condition);
+      el.vehFuelFill.style.width = `${fuelPct}%`;
+      el.vehFuelVal.textContent = `${fuelPct}%`;
+      el.vehCondFill.style.width = `${condPct}%`;
+      el.vehCondVal.textContent = `${condPct}%`;
+    }
+  }
 
   // 1. Update Day/Night & Lights
   const isNight = updateDayNight(dt);
@@ -1916,45 +2125,43 @@ function tick(now) {
     vz = (-cosY * nf - sinY * ns) * moveSpeed;
   }
 
-  // Gravity & Jump
-  player.vel.y -= 22 * dt;
-  if (inControl && keys['Space'] && player.onGround && player.stamina >= 6) {
-    player.vel.y = 8.3;
-    player.onGround = false;
-    player.stamina = Math.max(0, player.stamina - 6);
-    sound.jump();
-  }
+  if (!driving) {
+    // Gravity & Jump
+    player.vel.y -= 22 * dt;
+    if (inControl && keys['Space'] && player.onGround && player.stamina >= 6) {
+      player.vel.y = 8.3;
+      player.onGround = false;
+      player.stamina = Math.max(0, player.stamina - 6);
+      sound.jump();
+    }
 
-  // Move X
-  const nextX = player.pos.x + vx * dt;
-  if (!playerCollides(nextX, player.pos.y, player.pos.z)) {
-    player.pos.x = nextX;
-  }
-  // Move Z
-  const nextZ = player.pos.z + vz * dt;
-  if (!playerCollides(player.pos.x, player.pos.y, nextZ)) {
-    player.pos.z = nextZ;
-  }
-  // Move Y (with Project Zomboid Fall Damage & Leg Fracture!)
-  const nextY = player.pos.y + player.vel.y * dt;
-  if (!playerCollides(player.pos.x, nextY, player.pos.z)) {
-    player.pos.y = nextY;
-    player.onGround = false;
-  } else {
-    if (player.vel.y < -14.2) {
-      const fallDmg = Math.round(Math.abs(player.vel.y + 12) * 3.5);
-      handlePlayerDamage(fallDmg, 'Вы разбились при падении.');
-      if (player.hp <= 0) return;
-      if (player.vel.y < -15.5) {
-        pz.inflictLegFracture(showToast);
-        if (appState === 'inventory' && activeInvTab === 'health') renderHealthPanel();
+    const blockedByCar = (x,y,z) => fleet.touches(x,y,z);
+    walkAxis(world,player,'x',vx*dt,blockedByCar);
+    walkAxis(world,player,'z',vz*dt,blockedByCar);
+    // Move Y (with Project Zomboid Fall Damage & Leg Fracture!)
+    const nextY = player.pos.y + player.vel.y * dt;
+    if (!playerCollides(player.pos.x, nextY, player.pos.z)) {
+      player.pos.y = nextY;
+      player.onGround = false;
+    } else {
+      if (player.vel.y < -14.2) {
+        const fallDmg = Math.round(Math.abs(player.vel.y + 12) * 3.5);
+        handlePlayerDamage(fallDmg, 'Вы разбились при падении.');
+        if (player.hp <= 0) return;
+        if (player.vel.y < -15.5) {
+          pz.inflictLegFracture(showToast);
+          if (appState === 'inventory' && activeInvTab === 'health') renderHealthPanel();
+        }
       }
+      if (player.vel.y < 0) {
+        const floor = obstacleTop(world,player.pos.x,nextY,player.pos.z);
+        const car = fleet.touches(player.pos.x,nextY,player.pos.z);
+        const landing = Math.max(floor,car ? car.y+1.74 : -Infinity);
+        if (Number.isFinite(landing)) player.pos.y = landing + .001;
+        player.onGround = true;
+      }
+      player.vel.y = 0;
     }
-    if (player.vel.y < 0) {
-      player.pos.y = Math.floor(player.pos.y) + 0.001;
-      player.onGround = true;
-    }
-    player.vel.y = 0;
   }
 
   // Footsteps & head bob (crouching is silent & stealthy like Project Zomboid!)
@@ -1984,7 +2191,19 @@ function tick(now) {
   camera.position.set(player.pos.x + shakeX, player.pos.y + eyeHeight + bobOffsetY + shakeY, player.pos.z);
   camera.rotation.y = player.yaw;
   camera.rotation.x = player.pitch;
-
+  eye.copy(camera.position);
+  avatar.visible = player.thirdPerson;
+  avatar.position.copy(player.pos);
+  avatar.rotation.y = player.yaw;
+  avatar.scale.y = player.crouching ? .78 : 1;
+  if (driving) {
+    eye.set(driving.x - .36*Math.cos(driving.yaw),driving.y+1.42,driving.z + .36*Math.sin(driving.yaw));
+    camera.position.copy(eye);
+    avatar.position.set(eye.x,driving.y+.02,eye.z);
+    avatar.rotation.y=driving.yaw;
+    avatar.scale.y=.90;
+  }
+  avatar.pose(moving && player.onGround ? player.bobPhase : 0, Boolean(driving), player.swingT);
   // 3. Survival Stats Drain + Project Zomboid Health Conditions + Hazardous Weather Damage!
   const drainMult = sprinting ? 1.55 : 1.0;
   const metabMult = 1 - (pz.getProfession().metabolismBonus || 0);
@@ -2055,14 +2274,20 @@ function tick(now) {
   }
 
   // 5. Block Raycast & Continuous Mining
-  const origin = camera.position;
+  const origin = eye;
   const dir = getCameraDir();
-  const blockHit = world.raycast(origin, dir, 5.0);
+  const blockHit = driving ? null : world.raycast(origin, dir, 5.0);
 
   if (blockHit) {
     selectionBox.visible = true;
-    selectionBox.position.set(blockHit.x + 0.5, blockHit.y + 0.5, blockHit.z + 0.5);
     const bInfo = BLOCK_INFO[blockHit.blockId];
+    if (bInfo?.isBed && bInfo.mate && world.getBlock(blockHit.x + bInfo.dx, blockHit.y, blockHit.z + bInfo.dz) === bInfo.mate) {
+      selectionBox.scale.set(bInfo.dx ? 2 : 1, 0.62, bInfo.dz ? 2 : 1);
+      selectionBox.position.set(blockHit.x + 0.5 + bInfo.dx * 0.5, blockHit.y + 0.31, blockHit.z + 0.5 + bInfo.dz * 0.5);
+    } else {
+      selectionBox.scale.set(1, 1, 1);
+      selectionBox.position.set(blockHit.x + 0.5, blockHit.y + 0.5, blockHit.z + 0.5);
+    }
     const canRepair = bInfo?.repairable && inventory.getSelectedItem()?.canRepair &&
       world.blockDamage.has(world.damageKey(blockHit.x, blockHit.y, blockHit.z));
     if (canRepair) {
@@ -2074,8 +2299,8 @@ function tick(now) {
     } else if (blockHit.blockId === BLOCK.DOOR_OPEN || blockHit.blockId === BLOCK.DOOR_TOP_OPEN) {
       el.targetInfo.textContent = '[ПКМ] Закрыть дверь';
       el.targetInfo.classList.remove('hidden');
-    } else if (blockHit.blockId === BLOCK.BED) {
-      el.targetInfo.textContent = '[ПКМ] Поспать (восстановит бодрость и HP)';
+    } else if (bInfo?.isBed) {
+      el.targetInfo.textContent = '[ПКМ] Поспать на кровати (восстановит бодрость и HP)';
       el.targetInfo.classList.remove('hidden');
     } else if (blockHit.blockId === BLOCK.CRATE) {
       el.targetInfo.textContent = '[ЛКМ] Взломать ящик с припасами';
@@ -2092,6 +2317,25 @@ function tick(now) {
   }
 
   const held = inventory.getSelectedItem();
+  avatar.setHeldItem(held);
+
+  const nearbyCar = driving || fleet.nearest(player.pos);
+  if (nearbyCar && !driving) {
+    const repairPrompt = held?.canRepair && nearbyCar.condition < 100 ? ' • [ПКМ] Починить (1 металл)' : '';
+    el.targetInfo.textContent = `Enter — сесть в машину • ⛽ ${Math.round(nearbyCar.fuel)}% • 🔧 ${Math.round(nearbyCar.condition)}%${repairPrompt}`;
+    el.targetInfo.classList.remove('hidden');
+  } else if (driving) {
+    el.targetInfo.classList.add('hidden');
+  } else if (!blockHit || !BLOCK_INFO[blockHit.blockId]?.isDoor && !BLOCK_INFO[blockHit.blockId]?.isBed && blockHit.blockId !== BLOCK.CRATE) {
+    const dropHint = dropMgr.getNearestHint(player.pos, inventory, !driving);
+    if (dropHint && ITEMS[dropHint.itemId]) {
+      const itemName = ITEMS[dropHint.itemId].name;
+      el.targetInfo.textContent = dropHint.full
+        ? `🎒 Рюкзак полон: ${itemName} ×${dropHint.count}`
+        : `[J] Подобрать: ${itemName} ×${dropHint.count}`;
+      el.targetInfo.classList.remove('hidden');
+    }
+  }
 
   // Smooth ADS Zoom when holding RMB with a firearm
   const aiming = Boolean(inControl && mouseRightDown && held && held.type === 'gun' && !player.reloading);
@@ -2185,6 +2429,16 @@ function tick(now) {
     isNight,
     worldStats.day,
     (dmg) => {
+      if (fleet.driver) {
+        // Inside a vehicle: car armor absorbs zombie hits instead of instant bite through closed doors!
+        fleet.damage(fleet.driver, 3);
+        sound.mineHit();
+        player.screenShake = Math.max(player.screenShake, 0.09);
+        if (fleet.driver.condition <= 0) {
+          showToast('Двигатель заглох — машина разбита! Выбирайтесь!');
+        }
+        return;
+      }
       handlePlayerDamage(dmg, 'Вас растерзали зомби.', true);
     },
     player.crouching,
@@ -2256,21 +2510,7 @@ function tick(now) {
     player.panic = Math.max(0, player.panic - 6.0 * dt);
   }
 
-  let pickedUp = false;
-  dropMgr.update(dt, player.pos, inventory, (itemId, count, notify) => {
-    pickedUp = true;
-    if (notify && ITEMS[itemId]) {
-      showToast(`Подобрано: ${ITEMS[itemId].name} x${count}`);
-    }
-  });
-  if (pickedUp) {
-    updateHotbarUI();
-    updateWeaponHUD();
-    if (appState === 'inventory') {
-      if (activeInvTab === 'inv') renderInventoryModal();
-      if (activeInvTab === 'health') renderHealthPanel();
-    }
-  }
+  updateDrops(dt);
   particles.update(dt);
 
   // 7. Auto-save every 60s
@@ -2316,7 +2556,8 @@ function tick(now) {
       player.pos,
       player.yaw,
       zombieMgr.zombies,
-      baseWaypoint
+      baseWaypoint,
+      fleet
     );
     if (baseWaypoint) {
       const bDist = Math.round(Math.hypot(baseWaypoint.x - player.pos.x, baseWaypoint.z - player.pos.z));
@@ -2325,8 +2566,45 @@ function tick(now) {
   }
 
   // 10. Render 3D World + True 3D Minecraft First-Person ViewModel Pass!
-  renderer.render(scene, camera);
-  viewModel.updateAndRender(renderer, dt, held, {
+  renderCamera = camera;
+  player.thirdPerson = player.cameraMode !== 0;
+  avatar.visible = player.thirdPerson;
+  if (player.thirdPerson) {
+    const aim = getCameraDir();
+    const frontView = player.cameraMode === 2;
+    let offset;
+    if (frontView) {
+      // Front-facing face inspection camera (Minecraft F5 3rd mode!)
+      offset = aim.clone().multiplyScalar(driving ? 3.8 : 2.35);
+      offset.y = driving ? 0.55 : 0.12;
+    } else {
+      offset = aim.clone().multiplyScalar(driving ? -5.8 : -3.3);
+      offset.y += driving ? 1.85 : 0.43;
+      if (!driving) offset.addScaledVector(new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw)), 0.72);
+    }
+    const range = offset.length();
+    offset.normalize();
+    const wall = world.raycast(eye, offset, range + 0.24, true);
+    const distance = wall ? Math.max(0, wall.dist - 0.24) : range;
+    if (distance > (driving ? 1.8 : 0.6)) {
+      chaseCamera.projectionMatrix.copy(camera.projectionMatrix);
+      chaseCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+      chaseCamera.position.copy(eye).addScaledVector(offset, distance);
+      if (frontView) {
+        chaseCamera.lookAt(eye.x, eye.y - (driving ? 0.12 : 0.08), eye.z);
+      } else {
+        const cover = blockHit || world.raycast(eye, aim, 48, true);
+        const zombie = driving ? null : zombieMgr.raycastHit(eye, aim, Math.min(48, cover?.dist ?? 48));
+        const focus = driving ? 4.5 : Math.max(0.25, zombie?.dist ?? cover?.dist ?? 24);
+        chaseCamera.lookAt(eye.clone().addScaledVector(aim, focus));
+      }
+      renderCamera = chaseCamera;
+    } else {
+      avatar.visible = false;
+    }
+  }
+  renderer.render(scene, renderCamera);
+  if (!driving && !avatar.visible) viewModel.updateAndRender(renderer, dt, held, {
     bobX: moving && player.onGround ? Math.cos(player.bobPhase * 0.5) : 0,
     bobY: moving && player.onGround ? Math.abs(Math.sin(player.bobPhase)) : 0,
     swingT: player.swingT,
@@ -2375,6 +2653,7 @@ renderer.domElement.addEventListener('mousedown', (e) => {
     requestPointerLockSafe();
     return;
   }
+  if (fleet.driver) return;
   if (e.button === 0) {
     mouseLeftDown = true;
     const item = inventory.getSelectedItem();
@@ -2412,6 +2691,7 @@ window.addEventListener('wheel', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'F5' && appState === 'playing') e.preventDefault();
   keys[e.code] = true;
   if (e.repeat) return;
 
@@ -2452,7 +2732,107 @@ window.addEventListener('keydown', (e) => {
 
   if (appState !== 'playing' || !pointerLocked) return;
 
-  if (e.code === 'KeyR') {
+  if (e.code === 'F5') {
+    e.preventDefault();
+    player.cameraMode = (player.cameraMode + 1) % 3;
+    player.thirdPerson = player.cameraMode !== 0;
+    const labels = [
+      'Вид от первого лица',
+      'Вид от третьего лица (сзади)',
+      'Вид от третьего лица (вид на лицо)',
+    ];
+    showToast(labels[player.cameraMode]);
+    return;
+  }
+  if (e.code === 'KeyU') {
+    setPlayerFace(player.face + 1, true);
+    return;
+  }
+  if (e.code === 'Enter') {
+    const car = fleet.driver;
+    if (car) {
+      if (Math.abs(car.speed) > 0.7) { showToast('Остановите машину, чтобы выйти.'); return; }
+      const exit = fleet.exitPoint((x, y, z) => playerCollides(x, y, z) || zombieMgr.occupiesBlock(Math.floor(x), Math.floor(y), Math.floor(z)));
+      if (!exit) { showToast('Выход перекрыт. Припаркуйтесь в другом месте.'); return; }
+      player.pos.copy(exit);
+      car.speed = 0;
+      car.engineOn = false;
+      car.braking = false;
+      car.reversing = false;
+      fleet.driver = null;
+      fleet.updateLights(car);
+      sound.engine(null);
+      showToast('Вы вышли из машины.');
+    } else {
+      const near = fleet.nearest(player.pos);
+      if (!near) return;
+      fleet.driver = near;
+      fleet.remember(near);
+      world.claimedParking.add(near.id);
+      if (near.fuel > 0 && near.condition > 0) {
+        near.engineOn = true;
+        sound.carStart();
+      } else {
+        near.engineOn = false;
+        showToast(near.fuel <= 0 ? 'Бак пуст — машина не заводится!' : 'Двигатель разбит — почините молотком и металлоломом!');
+      }
+      fleet.draw(near);
+      player.yaw = near.yaw;
+      player.pitch = player.cameraMode === 1 ? -0.26 : -0.06;
+      player.crouching = false;
+      player.reloading = null;
+      clearInput();
+      updateWeaponHUD();
+      if (near.engineOn) {
+        showToast('Двигатель заведён! W/S — газ • A/D — руль • F — фары • Q — сигнал • N — заглушить');
+      }
+    }
+    return;
+  }
+  if (fleet.driver) {
+    const car = fleet.driver;
+    if (e.code === 'KeyN') {
+      const started = fleet.toggleEngine(car);
+      if (started) {
+        sound.carStart();
+        showToast('Двигатель заведён.');
+      } else {
+        sound.engine(null);
+        showToast(car.fuel <= 0 ? 'Бак пуст!' : car.condition <= 0 ? 'Машина разбита!' : 'Двигатель заглушён (тихий режим).');
+      }
+    } else if (e.code === 'KeyF') {
+      const on = fleet.toggleHeadlights(car);
+      sound.flashlight();
+      showToast(on ? 'Фары: ВКЛ' : 'Фары: ВЫКЛ');
+    } else if (e.code === 'KeyQ' || e.code === 'KeyX') {
+      if (hornCooldown <= 0) {
+        hornCooldown = 0.45;
+        sound.carHorn();
+        zombieMgr.alertNear(player.pos, 58);
+        showToast('📯 БИ-БИП! Зомби поблизости услышали сигнал!');
+      }
+    } else if (e.code === 'KeyZ') {
+      if (Math.abs(car.speed) > 0.5) {
+        showToast('Остановите машину, чтобы поспать в салоне.');
+      } else {
+        car.engineOn = false;
+        sound.engine(null);
+        trySleep();
+      }
+    } else if (e.code === 'KeyB') {
+      baseWaypoint = { x: Math.round(player.pos.x), z: Math.round(player.pos.z) };
+      sound.pickup();
+      showToast(`Метка базы установлена: X ${baseWaypoint.x}, Z ${baseWaypoint.z}`);
+    } else if (e.code === 'KeyM') {
+      el.minimapBox.classList.toggle('hidden');
+    } else if (e.code === 'KeyH') {
+      el.controlsHint.classList.toggle('hidden');
+    }
+    return;
+  }
+  if (e.code === 'KeyJ') {
+    updateDrops(0,true);
+  } else if (e.code === 'KeyR') {
     startReload();
   } else if (e.code === 'KeyQ') {
     dropItem(inventory.selected);
@@ -2513,6 +2893,9 @@ el.btnExit.addEventListener('click', () => {
 });
 el.btnExitBack.addEventListener('click', () => setAppState('menu'));
 
+document.querySelector('#current-face').addEventListener('change', (event) => {
+  setPlayerFace(Number(event.target.value), true);
+});
 el.btnSettingsBack.addEventListener('click', () => setAppState(settingsReturnTo));
 el.optSensitivity.addEventListener('input', () => {
   settings.sensitivity = parseFloat(el.optSensitivity.value);

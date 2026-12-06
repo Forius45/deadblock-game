@@ -5,8 +5,11 @@ import { sound } from './audio.js';
 
 const MAX_DROPS = 90;
 const DROP_LIFETIME = 180; // seconds
-const PICKUP_DELAY = 0.28;
-const PICKUP_RADIUS = 2.6;
+const PICKUP_DELAY = 0.22;
+const PICKUP_RADIUS = 2.8;
+const MANUAL_PICKUP_RADIUS = 3.4;
+const COLLECT_RADIUS = 0.92;
+const DROP_MARGIN = 0.16;
 
 export class DropManager {
   constructor(scene, world, atlasCanvas, itemIcons, itemModels = null) {
@@ -103,11 +106,73 @@ export class DropManager {
     }
 
     const angle = Math.random() * Math.PI * 2;
-    const speed = 1.1 + Math.random() * 1.3;
+    const speed = 0.65 + Math.random() * 0.85;
     const vel = throwDirection
-      ? new THREE.Vector3(throwDirection.x * 5.8, Math.max(1.8, throwDirection.y * 4.2 + 2.2), throwDirection.z * 5.8)
-      : new THREE.Vector3(Math.cos(angle) * speed, 3.4 + Math.random() * 1.4, Math.sin(angle) * speed);
+      ? new THREE.Vector3(throwDirection.x * 5.2, Math.max(1.6, throwDirection.y * 3.8 + 2.0), throwDirection.z * 5.2)
+      : new THREE.Vector3(Math.cos(angle) * speed, 2.9 + Math.random() * 1.1, Math.sin(angle) * speed);
     this.addDrop({ itemId, count, pos: new THREE.Vector3(x, y, z), vel, notify, ammo, waitForDistance: Boolean(throwDirection) });
+  }
+
+  rescueFromSolid(pos) {
+    const bx = Math.floor(pos.x);
+    const by = Math.floor(pos.y);
+    const bz = Math.floor(pos.z);
+    if (!this.world.isSolid(bx, by, bz)) return;
+    const candidates = [
+      [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
+      [1, 1, 0], [-1, 1, 0], [0, 1, 1], [0, 1, -1], [0, -1, 0],
+    ];
+    const free = candidates
+      .filter(([dx, dy, dz]) => !this.world.isSolid(bx + dx, by + dy, bz + dz))
+      .sort((a, b) => {
+        const distSq = ([dx, dy, dz]) => (bx + dx + 0.5 - pos.x) ** 2 + (by + dy + 0.5 - pos.y) ** 2 + (bz + dz + 0.5 - pos.z) ** 2;
+        return distSq(a) - distSq(b);
+      })[0];
+    if (free) {
+      pos.set(bx + free[0] + 0.5, by + free[1] + 0.25, bz + free[2] + 0.5);
+    } else {
+      pos.y = by + 1 + DROP_MARGIN;
+    }
+  }
+
+  keepClearOfWalls(pos) {
+    const bx = Math.floor(pos.x);
+    const by = Math.floor(pos.y);
+    const bz = Math.floor(pos.z);
+    if (this.world.isSolid(bx, by, bz)) {
+      this.rescueFromSolid(pos);
+      return;
+    }
+    if (pos.x - bx < DROP_MARGIN && this.world.isSolid(bx - 1, by, bz)) pos.x = bx + DROP_MARGIN;
+    else if (bx + 1 - pos.x < DROP_MARGIN && this.world.isSolid(bx + 1, by, bz)) pos.x = bx + 1 - DROP_MARGIN;
+    if (pos.z - bz < DROP_MARGIN && this.world.isSolid(bx, by, bz - 1)) pos.z = bz + DROP_MARGIN;
+    else if (bz + 1 - pos.z < DROP_MARGIN && this.world.isSolid(bx, by, bz + 1)) pos.z = bz + 1 - DROP_MARGIN;
+  }
+
+  hasClearLine(dropPos, targetPos, dist) {
+    if (dist <= 0.05) return true;
+    const origin = new THREE.Vector3(dropPos.x, dropPos.y + 0.04, dropPos.z);
+    if (this.world.isSolid(Math.floor(origin.x), Math.floor(origin.y), Math.floor(origin.z))) {
+      origin.copy(dropPos);
+    }
+    const dir = new THREE.Vector3(targetPos.x - origin.x, targetPos.y - origin.y, targetPos.z - origin.z);
+    const len = dir.length();
+    if (len <= 0.05) return true;
+    dir.divideScalar(len);
+    const hit = this.world.raycast(origin, dir, Math.max(0.01, len - 0.05), true);
+    if (!hit) return true;
+    // Allow picking up drops resting on a stair step or bed top when unobstructed horizontally
+    const info = BLOCK_INFO[hit.blockId];
+    if ((info?.stair || info?.isBed) && hit.dist < 0.35) {
+      const lifted = origin.clone().add(new THREE.Vector3(0, 0.35, 0));
+      if (!this.world.isSolid(Math.floor(lifted.x), Math.floor(lifted.y), Math.floor(lifted.z))) {
+        const dir2 = targetPos.clone().sub(lifted);
+        const len2 = dir2.length();
+        if (len2 <= 0.05) return true;
+        return !this.world.raycast(lifted, dir2.divideScalar(len2), Math.max(0.01, len2 - 0.05), true);
+      }
+    }
+    return false;
   }
 
   addDrop({ itemId, count, pos, vel, age = 0, life = DROP_LIFETIME, notify = false, ammo = 0, waitForDistance = false }) {
@@ -121,6 +186,9 @@ export class DropManager {
     const mesh = this.itemModels?.createDropMesh(def) ||
       new THREE.Mesh(isBlock ? this.blockGeo : this.itemGeo, this.getMaterialForItem(itemId));
 
+    // A mined wall, low ceiling or a loaded save can leave loot inside a voxel.
+    this.rescueFromSolid(pos);
+    this.keepClearOfWalls(pos);
     mesh.position.copy(pos);
     this.scene.add(mesh);
 
@@ -140,20 +208,42 @@ export class DropManager {
     });
   }
 
-  update(dt, playerPos, inventory, onPickedUp) {
-    const targetX = playerPos.x;
-    const targetY = playerPos.y + 0.9;
-    const targetZ = playerPos.z;
+  getNearestHint(playerPos, inventory, allowPickup = true) {
+    if (!allowPickup || !this.drops.length) return null;
+    const target = new THREE.Vector3(playerPos.x, playerPos.y + 0.9, playerPos.z);
+    let best = null;
+    let bestDist = MANUAL_PICKUP_RADIUS;
+    for (const d of this.drops) {
+      const dist = d.pos.distanceTo(target);
+      if (dist >= bestDist) continue;
+      if (!this.hasClearLine(d.pos, target, dist)) continue;
+      bestDist = dist;
+      best = {
+        itemId: d.itemId,
+        count: d.count,
+        full: !inventory.hasRoomFor(d.itemId),
+        waiting: d.waitForDistance,
+      };
+    }
+    return best;
+  }
+
+  update(dt, playerPos, inventory, onPickedUp, manual = false, allowPickup = true) {
+    const target = new THREE.Vector3(playerPos.x, playerPos.y + 0.9, playerPos.z);
+    const radius = manual ? MANUAL_PICKUP_RADIUS : PICKUP_RADIUS;
 
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
       d.age += dt;
       d.life -= dt;
 
+      // Ensure drops never remain embedded inside a newly placed or grazed solid block
+      this.keepClearOfWalls(d.pos);
+
       // Despawn expired or super far drops
-      const dxP = targetX - d.pos.x;
-      const dyP = targetY - d.pos.y;
-      const dzP = targetZ - d.pos.z;
+      const dxP = target.x - d.pos.x;
+      const dyP = target.y - d.pos.y;
+      const dzP = target.z - d.pos.z;
       const distSqP = dxP * dxP + dyP * dyP + dzP * dzP;
 
       if (d.life <= 0 || distSqP > 75 * 75) {
@@ -164,13 +254,15 @@ export class DropManager {
 
       const dist = Math.sqrt(distSqP);
       let pullDirection = null;
-      if (d.waitForDistance && dist >= PICKUP_RADIUS) d.waitForDistance = false;
-      if (!d.waitForDistance && d.age > PICKUP_DELAY && dist < PICKUP_RADIUS && inventory.hasRoomFor(d.itemId)) {
-        const direction = new THREE.Vector3(dxP, dyP, dzP).normalize();
-        if (dist === 0 || !this.world.raycast(d.pos, direction, dist, true)) pullDirection = direction;
+      if (d.waitForDistance && (dist >= PICKUP_RADIUS || d.age >= 2)) d.waitForDistance = false;
+      if (allowPickup && (manual || (!d.waitForDistance && d.age > PICKUP_DELAY)) &&
+          dist < radius && inventory.hasRoomFor(d.itemId)) {
+        if (this.hasClearLine(d.pos, target, dist)) {
+          pullDirection = dist > 0.001 ? new THREE.Vector3(dxP / dist, dyP / dist, dzP / dist) : new THREE.Vector3(0, 1, 0);
+        }
       }
       if (pullDirection) {
-        if (dist < 0.72) {
+        if (manual || dist < COLLECT_RADIUS) {
           const picked = inventory.addItem(d.itemId, d.count, d.ammo);
           if (picked > 0) {
             d.count -= picked;
@@ -183,39 +275,52 @@ export class DropManager {
             continue;
           }
         } else {
-          d.pos.addScaledVector(pullDirection, Math.min(dist, 10.5 * dt));
+          const step = Math.min(dist, 12.0 * dt);
+          const nx = d.pos.x + pullDirection.x * step;
+          const ny = d.pos.y + pullDirection.y * step;
+          const nz = d.pos.z + pullDirection.z * step;
+          if (!this.world.isSolid(Math.floor(nx), Math.floor(d.pos.y), Math.floor(d.pos.z))) d.pos.x = nx;
+          if (!this.world.isSolid(Math.floor(d.pos.x), Math.floor(ny), Math.floor(d.pos.z))) d.pos.y = ny;
+          if (!this.world.isSolid(Math.floor(d.pos.x), Math.floor(d.pos.y), Math.floor(nz))) d.pos.z = nz;
           d.onGround = false;
         }
       } else {
-        // Gravity & block collision physics
+        // Gravity & block collision physics with wall margin
         d.vel.y -= 16 * dt;
-        d.vel.x *= Math.max(0, 1 - dt * 4.5);
-        d.vel.z *= Math.max(0, 1 - dt * 4.5);
+        d.vel.x *= Math.max(0, 1 - dt * 4.8);
+        d.vel.z *= Math.max(0, 1 - dt * 4.8);
 
         const nx = d.pos.x + d.vel.x * dt;
-        if (!this.world.isSolid(Math.floor(nx), Math.floor(d.pos.y), Math.floor(d.pos.z))) {
+        const probeX = nx + Math.sign(d.vel.x) * DROP_MARGIN;
+        if (!this.world.isSolid(Math.floor(probeX), Math.floor(d.pos.y), Math.floor(d.pos.z))) {
           d.pos.x = nx;
         } else {
-          d.vel.x *= -0.35;
+          d.vel.x *= -0.3;
         }
 
         const nz = d.pos.z + d.vel.z * dt;
-        if (!this.world.isSolid(Math.floor(d.pos.x), Math.floor(d.pos.y), Math.floor(nz))) {
+        const probeZ = nz + Math.sign(d.vel.z) * DROP_MARGIN;
+        if (!this.world.isSolid(Math.floor(d.pos.x), Math.floor(d.pos.y), Math.floor(probeZ))) {
           d.pos.z = nz;
         } else {
-          d.vel.z *= -0.35;
+          d.vel.z *= -0.3;
         }
 
         const ny = d.pos.y + d.vel.y * dt;
-        const footBlockY = Math.floor(ny - 0.16);
-        if (d.vel.y <= 0 && this.world.isSolid(Math.floor(d.pos.x), footBlockY, Math.floor(d.pos.z))) {
-          d.pos.y = footBlockY + 1 + 0.16;
+        const footBlockY = Math.floor(ny - DROP_MARGIN);
+        if (d.vel.y > 0 && this.world.isSolid(Math.floor(d.pos.x), Math.floor(ny + DROP_MARGIN), Math.floor(d.pos.z))) {
+          d.vel.y = 0;
+        } else if (d.vel.y <= 0 && this.world.isSolid(Math.floor(d.pos.x), footBlockY, Math.floor(d.pos.z))) {
+          const floorInfo = BLOCK_INFO[this.world.getBlock(Math.floor(d.pos.x), footBlockY, Math.floor(d.pos.z))];
+          const topY = floorInfo?.isBed ? footBlockY + 0.56 : footBlockY + 1;
+          d.pos.y = topY + DROP_MARGIN;
           d.vel.y = 0;
           d.onGround = true;
         } else {
           d.pos.y = ny;
           d.onGround = false;
         }
+        this.keepClearOfWalls(d.pos);
       }
 
       // Spin & bob smoothly like Minecraft drops

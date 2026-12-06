@@ -425,6 +425,8 @@ export class ZombieManager {
   }
 
   collidesAt(x, y, z) {
+    const car = this.vehicles?.touches(x,y,z,.34,1.72);
+    if (car) return { car, top: car.y+1.74 };
     const hw = 0.34;
     const minX = Math.floor(x - hw);
     const maxX = Math.floor(x + hw);
@@ -606,7 +608,7 @@ export class ZombieManager {
       } else if (z.onGround && !this.collidesAt(nextX, pos.y + 1.05, pos.z)) {
         pos.x = nextX;
         pos.y += 1.02;
-      } else if (chasing && z.bashCooldown <= 0) {
+      } else if (!hitX.car && chasing && z.bashCooldown <= 0) {
         this.tryBashBlock(hitX.bx, hitX.by, hitX.bz, z);
       }
 
@@ -618,7 +620,7 @@ export class ZombieManager {
       } else if (z.onGround && !this.collidesAt(pos.x, pos.y + 1.05, nextZ)) {
         pos.z = nextZ;
         pos.y += 1.02;
-      } else if (chasing && z.bashCooldown <= 0) {
+      } else if (!hitZ.car && chasing && z.bashCooldown <= 0) {
         this.tryBashBlock(hitZ.bx, hitZ.by, hitZ.bz, z);
       }
       const moved = Math.hypot(pos.x - oldX, pos.z - oldZ);
@@ -635,7 +637,7 @@ export class ZombieManager {
         z.onGround = false;
       } else {
         if (z.vel.y <= 0) {
-          pos.y = hitY.by + 1.001;
+          pos.y = (hitY.top ?? (hitY.by + 1)) + .001;
           z.onGround = true;
         }
         z.vel.y = 0;

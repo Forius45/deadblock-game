@@ -40,6 +40,12 @@ export const BLOCK = {
   AWNING_X: 37,
   AWNING_Z: 38,
   SHELF: 39,
+  BED_HEAD_Z: 40,
+  BED_FOOT_Z: 41,
+  BED_HEAD_X: 42,
+  BED_FOOT_X: 43,
+  STAIRS_EAST: 44,
+  STAIRS_WEST: 45,
 };
 
 const pavement = {
@@ -73,7 +79,7 @@ export const BLOCK_INFO = {
   [BLOCK.GLASS]: { name: 'Стекло', solid: true, transparent: true, hardness: 0.35, dropItem: null, tile: { all: 18 } },
   [BLOCK.CAR_BODY]: { name: 'Обломок машины', solid: true, transparent: true, hardness: 2.0, stone: true, metal: true, dropItem: 'metal', dropCount: 2, tile: { all: 19 }, customMesh: 'wreck' },
   [BLOCK.BEDROCK]: { name: 'Коренная порода', solid: true, transparent: false, hardness: Infinity, dropItem: null, tile: { all: 20 } },
-  [BLOCK.BED]: { name: 'Спальник / Кровать', solid: true, transparent: true, hardness: 0.5, isBed: true, dropItem: 'bed', dropCount: 1, tile: { all: 22 }, customMesh: 'bed' },
+  [BLOCK.BED]: { name: 'Кровать', solid: true, transparent: true, hardness: 0.5, isBed: true, dropItem: 'bed', dropCount: 1, tile: { all: 22 }, customMesh: 'bed' },
   [BLOCK.SIDEWALK]: { ...pavement, name: 'Тротуарная плитка', tile: { all: 24 } },
   [BLOCK.CROSSWALK_X]: { ...pavement, name: 'Пешеходный переход', tile: { top: 25, all: 3 } },
   [BLOCK.CROSSWALK_Z]: { ...pavement, name: 'Пешеходный переход', tile: { top: 26, all: 3 } },
@@ -91,6 +97,20 @@ export const BLOCK_INFO = {
   [BLOCK.AWNING_Z]: { ...cityProp, solid: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_z' },
   [BLOCK.SHELF]: { ...cityProp, name: 'Стеллаж', tile: { all: 27 }, customMesh: 'shelf' },
 };
+
+// Paired beds always run from head to foot along the positive axis.
+for (const [head, foot, dx, dz, axis] of [
+  [BLOCK.BED_HEAD_X, BLOCK.BED_FOOT_X, 1, 0, 'x'],
+  [BLOCK.BED_HEAD_Z, BLOCK.BED_FOOT_Z, 0, 1, 'z'],
+]) {
+  for (const [id, mate, sign, part] of [[head, foot, 1, 'head'], [foot, head, -1, 'foot']]) {
+    BLOCK_INFO[id] = { ...BLOCK_INFO[BLOCK.BED], mate, dx: dx * sign, dz: dz * sign, customMesh: 'bed_' + part + '_' + axis };
+  }
+}
+for (const [id, east] of [[BLOCK.STAIRS_EAST, true], [BLOCK.STAIRS_WEST, false]]) {
+  BLOCK_INFO[id] = { ...BLOCK_INFO[BLOCK.PLANKS], name: 'Лестница', transparent: true,
+    stair: east ? 1 : -1, customMesh: east ? 'stair_east' : 'stair_west' };
+}
 
 // Weather definitions with distinct damage & environmental hazards!
 export const WEATHER = {
@@ -347,7 +367,7 @@ export const ITEMS = {
   },
   bed: {
     id: 'bed',
-    name: 'Спальник / Кровать',
+    name: 'Кровать',
     type: 'block',
     blockId: BLOCK.BED,
     weight: 2.5,

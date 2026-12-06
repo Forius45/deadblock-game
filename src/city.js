@@ -1,7 +1,7 @@
 import { BLOCK, CHUNK_SIZE } from './constants.js';
 
 export const CITY_GROUND = 6;
-export const CITY_GENERATOR_VERSION = 2;
+export const CITY_GENERATOR_VERSION = 3;
 export const CITY_BASE = { x: 1, z: 1 };
 
 const STREET_INTERVAL = 32;
@@ -36,14 +36,16 @@ export function citySurface(x, z) {
   return BLOCK.GRASS_DEAD;
 }
 
-function buildLot(set, x0, z0, x1, z1, front, type, floors, random) {
+function buildLot(set, x0, z0, x1, z1, front, type, floors, random, version) {
   const centerX = Math.floor((x0 + x1) / 2);
   const centerZ = Math.floor((z0 + z1) / 2);
   const doorX = front === 'west' ? x0 : front === 'east' ? x1 : centerX;
   const doorZ = front === 'north' ? z0 : front === 'south' ? z1 : centerZ;
   const facade = type === 'shops' ? BLOCK.CONCRETE : type === 'workshop' ? BLOCK.METAL : BLOCK.BRICK;
+  const cornerMat = type === 'homes' && version >= 3 ? BLOCK.WOOD_LOG : BLOCK.CONCRETE;
   const floor = type === 'homes' ? BLOCK.PLANKS : BLOCK.CONCRETE;
   const roof = CITY_GROUND + floors * FLOOR_HEIGHT;
+  const stairsSouth = version >= 3 && front === 'north';
 
   for (let x = x0; x <= x1; x++) {
     for (let z = z0; z <= z1; z++) {
@@ -51,22 +53,45 @@ function buildLot(set, x0, z0, x1, z1, front, type, floors, random) {
       const sideZ = z === z0 || z === z1;
       const onWall = sideX || sideZ;
       const corner = sideX && sideZ;
-      const windowBay = sideX ? (z - z0) % 3 !== 1 : (x - x0) % 3 !== 1;
+      const rel = sideX ? z - z0 : x - x0;
       const onFront = front === 'west' ? x === x0 : front === 'east' ? x === x1 :
         front === 'north' ? z === z0 : z === z1;
+      const windowBay = version >= 3
+        ? (type === 'shops' && onFront ? rel >= 2 && rel <= 6 : rel === 2 || rel === 6)
+        : (rel % 3 !== 1);
       set(x, CITY_GROUND, z, floor);
       for (let level = 0; level < floors; level++) {
         const y = FIRST_FLOOR + level * FLOOR_HEIGHT;
         if (onWall) {
-          const window = !corner && (windowBay || (type === 'shops' && onFront));
+          const isStairWall = version >= 3 && floors > 1 && level < floors - 1 &&
+            ((stairsSouth && z === z1) || (!stairsSouth && z === z0)) && x >= x0 + 2 && x <= x0 + 5;
+          const window = !corner && !isStairWall && (windowBay || (type === 'shops' && onFront && level === 0));
           const door = level === 0 && x === doorX && z === doorZ;
-          set(x, y, z, door ? BLOCK.DOOR_CLOSED : corner ? BLOCK.CONCRETE : facade);
-          set(x, y + 1, z, door ? BLOCK.DOOR_TOP_CLOSED : window ? BLOCK.GLASS : facade);
-          set(x, y + 2, z, corner ? BLOCK.CONCRETE : facade);
+          set(x, y, z, door ? BLOCK.DOOR_CLOSED : corner ? cornerMat : facade);
+          set(x, y + 1, z, door ? BLOCK.DOOR_TOP_CLOSED : window ? BLOCK.GLASS : corner ? cornerMat : facade);
+          set(x, y + 2, z, corner ? cornerMat : facade);
+        } else {
+          // Ensure clean open interior rooms
+          set(x, y, z, BLOCK.AIR);
+          set(x, y + 1, z, BLOCK.AIR);
+          set(x, y + 2, z, BLOCK.AIR);
         }
-        set(x, y + 3, z, level === floors - 1 ? BLOCK.CONCRETE : floor);
+        set(x, y + 3, z, level === floors - 1 ? (type === 'homes' && version >= 3 ? BLOCK.PLANKS : BLOCK.CONCRETE) : floor);
       }
-      if (onWall) set(x, roof + 1, z, BLOCK.CONCRETE);
+      if (onWall) set(x, roof + 1, z, type === 'homes' && version >= 3 ? BLOCK.PLANKS : BLOCK.CONCRETE);
+    }
+  }
+
+  // Pitched residential roof for homes in city v3 so houses look distinct from flat-roofed shops
+  if (type === 'homes' && version >= 3) {
+    for (let x = x0 + 1; x <= x1 - 1; x++) {
+      for (let z = z0 + 1; z <= z1 - 1; z++) {
+        const edge = x === x0 + 1 || x === x1 - 1 || z === z0 + 1 || z === z1 - 1;
+        set(x, roof + 1, z, edge ? BLOCK.PLANKS : BLOCK.WOOD_LOG);
+        if (!edge && x >= x0 + 2 && x <= x1 - 2 && z >= z0 + 2 && z <= z1 - 2) {
+          set(x, roof + 2, z, BLOCK.PLANKS);
+        }
+      }
     }
   }
 
@@ -84,20 +109,105 @@ function buildLot(set, x0, z0, x1, z1, front, type, floors, random) {
 
   for (let level = 0; level < floors; level++) {
     const y = FIRST_FLOOR + level * FLOOR_HEIGHT;
-    if (level === 0 || random() < 0.7) set(x0 + 1, y, z0 + 1, BLOCK.CRATE);
-    set(x1 - 1, y, z1 - 1, type === 'homes' ? BLOCK.BED : BLOCK.SHELF);
-    set(x1 - 1, y, z0 + 1, BLOCK.TORCH);
-    if (level === floors - 1) continue;
-    const flightZ = z0 + (level % 2 === 0 ? 2 : 5);
+    const hasFlightUp = level < floors - 1;
+    const hasFlightDown = level > 0;
+    const crateZ = stairsSouth ? z0 + 2 : z1 - 1;
+
+    if (level === 0 || random() < 0.72) set(x0 + 1, y, crateZ, BLOCK.CRATE);
+
+    if (type === 'homes' && version >= 3) {
+      // Place bedroom opposite the stairwell so it never blocks the front door or stairs
+      const bedZ = stairsSouth ? z0 + 1 : z1 - 1;
+      const wallZ = stairsSouth ? z0 + 3 : z1 - 3;
+      const doorRoomZ = stairsSouth ? z0 + 2 : z1 - 2;
+      set(x1 - 2, y, bedZ, BLOCK.BED_HEAD_X);
+      set(x1 - 1, y, bedZ, BLOCK.BED_FOOT_X);
+      for (let h = 0; h < 3; h++) {
+        for (let x = x1 - 3; x < x1; x++) {
+          set(x, y + h, wallZ, h === 1 && x === x1 - 2 ? BLOCK.GLASS : BLOCK.PLANKS);
+        }
+        set(x1 - 3, y + h, bedZ, BLOCK.PLANKS);
+        if (h === 2) set(x1 - 3, y + h, doorRoomZ, BLOCK.PLANKS);
+      }
+      // Living room bench/table along the free corner
+      const benchZ = stairsSouth ? z0 + 1 : z1 - 1;
+      if (front !== 'west' && !(x0 + 2 === doorX - outsideX && benchZ === doorZ - outsideZ)) {
+        set(x0 + 2, y, benchZ, BLOCK.BENCH);
+      }
+    } else if (type === 'shops' && version >= 3) {
+      const shelfZ = stairsSouth ? z0 + 1 : z1 - 1;
+      set(x1 - 1, y, shelfZ, BLOCK.SHELF);
+      set(x1 - 2, y, shelfZ, BLOCK.SHELF);
+      if (level === 0 && front !== 'south' && !stairsSouth) set(x0 + 3, y, z1 - 1, BLOCK.SHELF);
+    } else if (type === 'workshop' && version >= 3) {
+      set(x1 - 1, y, z1 - 1, BLOCK.SHELF);
+      set(x1 - 2, y, z1 - 1, BLOCK.METAL);
+      set(x1 - 1, y, z0 + 1, BLOCK.CRATE);
+    } else {
+      set(x1 - 1, y, z1 - 1, type === 'homes' ? BLOCK.BED : BLOCK.SHELF);
+    }
+
+    // Warm interior torch on a clear wall corner away from stairwell/entry
+    const torchX = stairsSouth ? x0 + 1 : x1 - 1;
+    const torchZ = stairsSouth ? z0 + 1 : z1 - 2;
+    if (!(torchX === x1 - 1 && type === 'homes' && version >= 3 && !stairsSouth)) {
+      set(torchX, y, torchZ, BLOCK.TORCH);
+    } else {
+      set(x0 + 1, y, z1 - 2, BLOCK.TORCH);
+    }
+
+    // Safety guardrail along stairwell opening on top landing (no returning flight above)
+    if (version >= 3 && hasFlightDown && !hasFlightUp) {
+      const prevReturning = (level - 1) % 2 === 1;
+      const railZ = stairsSouth
+        ? (prevReturning ? z0 + 3 : z0 + 5)
+        : (prevReturning ? z0 + 5 : z0 + 3);
+      for (let rx = x0 + 2; rx <= x0 + 4; rx++) {
+        set(rx, y, railZ, BLOCK.PLANKS);
+      }
+    }
+
+    if (!hasFlightUp) continue;
+    const returning = version >= 3 && level % 2 === 1;
+    const flightZ = version >= 3
+      ? (stairsSouth ? z0 + (returning ? 4 : 6) : z0 + (returning ? 3 : 1))
+      : z0 + (level % 2 === 0 ? 2 : 5);
     for (let step = 0; step < FLOOR_HEIGHT; step++) {
       for (let width = 0; width < 2; width++) {
-        const x = x0 + 2 + step;
+        const x = returning ? x0 + 5 - step : x0 + 2 + step;
         const z = flightZ + width;
-        for (let height = 0; height <= step; height++) set(x, y + height, z, floor);
-        if (step === 1 || step === 2) set(x, y + FLOOR_HEIGHT - 1, z, BLOCK.AIR);
+        if (version >= 3) {
+          // Open architectural staircase with stepped wooden stringer (leaves walkable under-stair alcove!)
+          for (let clearY = 0; clearY < FLOOR_HEIGHT; clearY++) set(x, y + clearY, z, BLOCK.AIR);
+          if (step > 0) set(x, y + step - 1, z, floor);
+          set(x, y + step, z, returning ? BLOCK.STAIRS_WEST : BLOCK.STAIRS_EAST);
+        } else {
+          for (let height = 0; height <= step; height++) set(x, y + height, z, floor);
+          if (step === 1 || step === 2) set(x, y + FLOOR_HEIGHT - 1, z, BLOCK.AIR);
+        }
+      }
+    }
+    // Guarantee completely unobstructed approach (bottom) and landing (top) for the staircase
+    if (version >= 3) {
+      const approachX = returning ? x0 + 6 : x0 + 1;
+      const landingX = returning ? x0 + 1 : x0 + 6;
+      for (let width = 0; width < 2; width++) {
+        const z = flightZ + width;
+        for (let h = 0; h < 3; h++) set(approachX, y + h, z, BLOCK.AIR);
+        set(landingX, y + FLOOR_HEIGHT - 1, z, floor);
       }
     }
   }
+
+  // Guarantee the cell immediately inside the front door is always unobstructed
+  const insideDoorX = doorX - outsideX;
+  const insideDoorZ = doorZ - outsideZ;
+  if (version >= 3) {
+    set(insideDoorX, FIRST_FLOOR, insideDoorZ, BLOCK.AIR);
+    set(insideDoorX, FIRST_FLOOR + 1, insideDoorZ, BLOCK.AIR);
+    set(insideDoorX, FIRST_FLOOR + 2, insideDoorZ, BLOCK.AIR);
+  }
+
   if (type !== 'homes') set(x1 - 1, roof + 1, z0 + 1, BLOCK.DUMPSTER);
 }
 
@@ -130,7 +240,7 @@ function park(set, x0, z0, x1, z1, starter) {
   }
 }
 
-function buildCityBlock(set, bx, bz, randomAt) {
+function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
   const x = STREET_OFFSET + bx * STREET_INTERVAL;
   const z = STREET_OFFSET + bz * STREET_INTERVAL;
   const random = randomAt(bx + 1237, bz - 439);
@@ -149,7 +259,7 @@ function buildCityBlock(set, bx, bz, randomAt) {
           district < 0.24 ? 'workshop' : district < 0.72 ? 'homes' : 'shops';
         const front = random() < 0.5 ? (lotX === 0 ? 'west' : 'east') : (lotZ === 0 ? 'north' : 'south');
         const floors = type === 'workshop' ? 1 : type === 'homes' ? 1 + Math.floor(random() * 2) : 2 + Math.floor(random() * 2);
-        buildLot(set, x + left, z + north, x + right, z + south, front, type, floors, random);
+        buildLot(set, x + left, z + north, x + right, z + south, front, type, floors, random, version);
       }
     }
   }
@@ -158,20 +268,24 @@ function buildCityBlock(set, bx, bz, randomAt) {
   streetLamp(set, x + 27, z + 27);
   if (central || random() < 0.7) {
     const carX = x + 12 + Math.floor(random() * 7);
-    set(carX, FIRST_FLOOR, z + 2, BLOCK.CAR_HOOD_X);
-    set(carX + 1, FIRST_FLOOR, z + 2, BLOCK.CAR_CABIN_X);
-    set(carX + 2, FIRST_FLOOR, z + 2, BLOCK.CAR_TRUNK_X);
+    if (!registerCar?.(carX + 1, FIRST_FLOOR, z + 2, 1, 0)) {
+      set(carX, FIRST_FLOOR, z + 2, BLOCK.CAR_HOOD_X);
+      set(carX + 1, FIRST_FLOOR, z + 2, BLOCK.CAR_CABIN_X);
+      set(carX + 2, FIRST_FLOOR, z + 2, BLOCK.CAR_TRUNK_X);
+    }
   }
   if (random() < 0.6) {
     const carZ = z + 14 + Math.floor(random() * 7);
-    set(x + 2, FIRST_FLOOR, carZ, BLOCK.CAR_HOOD_Z);
-    set(x + 2, FIRST_FLOOR, carZ + 1, BLOCK.CAR_CABIN_Z);
-    set(x + 2, FIRST_FLOOR, carZ + 2, BLOCK.CAR_TRUNK_Z);
+    if (!registerCar?.(x + 2, FIRST_FLOOR, carZ + 1, 0, 1)) {
+      set(x + 2, FIRST_FLOOR, carZ, BLOCK.CAR_HOOD_Z);
+      set(x + 2, FIRST_FLOOR, carZ + 1, BLOCK.CAR_CABIN_Z);
+      set(x + 2, FIRST_FLOOR, carZ + 2, BLOCK.CAR_TRUNK_Z);
+    }
   }
   set(x + 16, FIRST_FLOOR, z + 24, BLOCK.DUMPSTER);
 }
 
-export function generateCityChunk(originX, originZ, setLocal, randomAt) {
+export function generateCityChunk(originX, originZ, setLocal, randomAt, version = CITY_GENERATOR_VERSION, registerCar) {
   for (let lx = 0; lx < CHUNK_SIZE; lx++) {
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
       setLocal(lx, 0, lz, BLOCK.BEDROCK);
@@ -185,6 +299,6 @@ export function generateCityChunk(originX, originZ, setLocal, randomAt) {
   const lastX = Math.floor((originX + CHUNK_SIZE - 1 - STREET_OFFSET) / STREET_INTERVAL);
   const lastZ = Math.floor((originZ + CHUNK_SIZE - 1 - STREET_OFFSET) / STREET_INTERVAL);
   for (let bx = firstX; bx <= lastX; bx++) {
-    for (let bz = firstZ; bz <= lastZ; bz++) buildCityBlock(set, bx, bz, randomAt);
+    for (let bz = firstZ; bz <= lastZ; bz++) buildCityBlock(set, bx, bz, randomAt, version, registerCar);
   }
 }

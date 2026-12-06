@@ -119,6 +119,7 @@ export class VoxelWorld {
     this.modifiedBlocks = new Map(); // "x,y,z" -> blockId
     this.modifiedByChunk = new Map(); // "cx,cz" -> Map<"x,y,z", blockId>
 
+    this.claimedParking = new Set();
     this.blockDamage = new Map(); // "x,y,z" -> hits taken
     this.lightBlocks = new Map(); // "x,y,z" -> { x, y, z, blockId }
 
@@ -249,7 +250,26 @@ export class VoxelWorld {
     return `${x},${isDoorTop ? y - 1 : y},${z}`;
   }
 
-  // True 2-block-tall Minecraft Door helpers
+  placeBed(x, y, z, dx, dz, occupied) {
+    if (!Number.isInteger(dx) || !Number.isInteger(dz) || y <= 0 || y >= this.sizeY || Math.abs(dx) + Math.abs(dz) !== 1) return false;
+    const cells = [[x, z], [x + dx, z + dz]];
+    if (cells.some(([bx, bz]) => !this.hasChunkAt(bx, bz) || this.getBlock(bx, y, bz) !== BLOCK.AIR ||
+      !this.isSolid(bx, y - 1, bz) || occupied?.(bx, y, bz))) return false;
+    if (dx < 0 || dz < 0) cells.reverse();
+    const [head, foot] = dx ? [BLOCK.BED_HEAD_X, BLOCK.BED_FOOT_X] : [BLOCK.BED_HEAD_Z, BLOCK.BED_FOOT_Z];
+    this.setBlock(cells[0][0], y, cells[0][1], head);
+    this.setBlock(cells[1][0], y, cells[1][1], foot);
+    return true;
+  }
+
+  breakBed(x, y, z) {
+    const info = BLOCK_INFO[this.getBlock(x, y, z)];
+    if (!info?.isBed) return;
+    if (info.mate && this.getBlock(x + info.dx, y, z + info.dz) === info.mate)
+      this.setBlock(x + info.dx, y, z + info.dz, BLOCK.AIR);
+    this.setBlock(x, y, z, BLOCK.AIR);
+  }
+
   placeDoor(x, y, z) {
     if (y <= 0 || y + 1 >= this.sizeY) return false;
     if (this.getBlock(x, y, z) !== BLOCK.AIR || this.getBlock(x, y + 1, z) !== BLOCK.AIR) {
@@ -320,10 +340,11 @@ export class VoxelWorld {
     this.lightBlocks.clear();
   }
 
-  generate(seed = 42019, savedDiffs = null, centerX = 8, centerZ = 8, generatorVersion = CITY_GENERATOR_VERSION) {
+  generate(seed = 42019, savedDiffs = null, centerX = 8, centerZ = 8, generatorVersion = CITY_GENERATOR_VERSION, movedCars = []) {
     this.clearAll();
     this.seed = seed;
-    this.generatorVersion = generatorVersion === CITY_GENERATOR_VERSION ? CITY_GENERATOR_VERSION : 1;
+    this.claimedParking = new Set(Array.isArray(movedCars) ? movedCars.map(car => car?.id) : []);
+    this.generatorVersion = [2, CITY_GENERATOR_VERSION].includes(generatorVersion) ? generatorVersion : 1;
 
     // Index saved diffs by chunk for instant lookup during infinite streaming
     if (savedDiffs && typeof savedDiffs === 'object') {
@@ -398,8 +419,16 @@ export class VoxelWorld {
       return blocks[this.localIdx(lx, y, lz)];
     };
 
-    if (this.generatorVersion === CITY_GENERATOR_VERSION) {
-      generateCityChunk(worldX0, worldZ0, setLocal, (x, z) => mulberry32(chunkSeed(this.seed, x, z)));
+    const parking = [];
+    if (this.generatorVersion >= 2) {
+      generateCityChunk(worldX0, worldZ0, setLocal, (x, z) => mulberry32(chunkSeed(this.seed, x, z)),
+        this.generatorVersion, (x, y, z, dx, dz) => {
+          // Keep partially dismantled vehicles from earlier saves as salvage.
+          if (this.generatorVersion === 2 && !this.claimedParking.has(`${x},${z}`) && [-1, 0, 1].some(i => this.modifiedBlocks.has(`${x + i * dx},${y},${z + i * dz}`))) return false;
+          if (Math.floor(x / CHUNK_SIZE) === cx && Math.floor(z / CHUNK_SIZE) === cz)
+            parking.push({ id: `${x},${z}`, x: x + 0.5, y, z: z + 0.5, yaw: dx ? Math.PI / 2 : 0 });
+          return true;
+        });
     } else {
       this.generateLegacyChunk(cx, cz, worldX0, worldZ0, setLocal, getLocal);
     }
@@ -413,7 +442,7 @@ export class VoxelWorld {
       }
     }
 
-    this.chunkData.set(cKey, { cx, cz, blocks, lightKeys });
+    this.chunkData.set(cKey, { cx, cz, blocks, lightKeys, parking });
   }
 
   generateLegacyChunk(cx, cz, worldX0, worldZ0, setLocal, getLocal) {
@@ -779,12 +808,12 @@ export class VoxelWorld {
     const v0 = v1 - 1 / ATLAS_TILES + 0.001;
 
     const faces = [
-      { s: 1.0, pts: [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]] },
-      { s: 0.55, pts: [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]] },
-      { s: 0.78, pts: [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]] },
-      { s: 0.78, pts: [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]] },
-      { s: 0.88, pts: [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]] },
-      { s: 0.88, pts: [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]] },
+      { n: [0, 1, 0], s: 1.0, pts: [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]] },
+      { n: [0, -1, 0], s: 0.55, pts: [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]] },
+      { n: [1, 0, 0], s: 0.78, pts: [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]] },
+      { n: [-1, 0, 0], s: 0.78, pts: [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]] },
+      { n: [0, 0, 1], s: 0.88, pts: [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]] },
+      { n: [0, 0, -1], s: 0.88, pts: [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]] },
     ];
 
     for (const f of faces) {
@@ -793,7 +822,7 @@ export class VoxelWorld {
       const uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
       for (let i = 0; i < 4; i++) {
         buf.positions.push(f.pts[i][0], f.pts[i][1], f.pts[i][2]);
-        buf.normals.push(0, 1, 0);
+        buf.normals.push(f.n[0], f.n[1], f.n[2]);
         buf.uvs.push(uvs[i][0], uvs[i][1]);
         buf.colors.push(sh, sh, sh);
       }
@@ -849,7 +878,7 @@ export class VoxelWorld {
             continue;
           }
 
-          if (b === BLOCK.GLASS && this.generatorVersion === CITY_GENERATOR_VERSION) {
+          if (b === BLOCK.GLASS && this.generatorVersion >= 2) {
             const alongX = Number(this.isSolid(x - 1, y, z)) + Number(this.isSolid(x + 1, y, z));
             const alongZ = Number(this.isSolid(x, y, z - 1)) + Number(this.isSolid(x, y, z + 1));
             if (alongX !== alongZ) {

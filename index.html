@@ -40,7 +40,9 @@
         <div><b>ЛКМ</b> — удар/огонь/добыча • <b>V</b> — толчок (сбивает с ног!)</div>
         <div><b>ПКМ</b> — прицел / строить / дверь / чинить / заколотить окно</div>
         <div><b>X</b> — крик «ЭЙ!» • <b>G</b> — собирательство • <b>Z</b> — спать</div>
-        <div><b>E</b> — крафт • <b>T</b> — здоровье тела • <b>R/F/Q/B/M</b></div>
+        <div><b>Enter</b> — сесть / выйти • <b>N</b> — двиг. • <b>F</b> — фары • <b>Q</b> — сигнал</div>
+        <div><b>Пробел</b> — тормоз • <b>F5</b> — вид (1-е/3-е/лицо) • <b>U</b> — лицо</div>
+        <div><b>J</b> — подобрать • <b>E</b> — крафт • <b>T</b> — тело • <b>R/B/M</b></div>
       </div>
     </div>
 
@@ -92,6 +94,29 @@
       <div id="reload-msg" class="hidden">ПЕРЕЗАРЯДКА...</div>
     </div>
 
+    <!-- Project Zomboid Vehicle Dashboard -->
+    <div id="vehicle-hud" class="hidden">
+      <div class="veh-top">
+        <span class="veh-gear" id="veh-gear">P</span>
+        <span class="veh-speed"><b id="veh-speed">0</b> км/ч</span>
+        <span class="veh-pill" id="veh-engine">Двиг [N]: ВЫКЛ</span>
+        <span class="veh-pill" id="veh-lights">Фары [F]: ВЫКЛ</span>
+      </div>
+      <div class="veh-bars">
+        <div class="veh-bar-row">
+          <span>⛽ Топливо</span>
+          <div class="veh-bar"><div id="veh-fuel-fill" class="veh-fill fuel"></div></div>
+          <span id="veh-fuel-val">100%</span>
+        </div>
+        <div class="veh-bar-row">
+          <span>🔧 Кузов</span>
+          <div class="veh-bar"><div id="veh-cond-fill" class="veh-fill cond"></div></div>
+          <span id="veh-cond-val">100%</span>
+        </div>
+      </div>
+      <div class="veh-keys">W/S — газ/назад • A/D — руль • Пробел — ручник • Q — сигнал • Z — сон • Enter — выйти</div>
+    </div>
+
     <!-- 9-Slot Hotbar -->
     <div id="hotbar"></div>
 
@@ -131,6 +156,18 @@
         <label for="opt-volume">Громкость звука: <span id="val-volume">65%</span></label>
         <input id="opt-volume" type="range" min="0" max="100" step="5" value="65" />
       </div>
+      <div class="setting-item" id="current-face-row" hidden>
+        <label for="current-face">Лицо персонажа (в игре: клавиша <b>U</b>)</label>
+        <div id="settings-face-picker" class="face-picker"></div>
+        <select class="btn hidden" id="current-face">
+          <option value="0">Выживший</option>
+          <option value="1">Бородач</option>
+          <option value="2">Рыжая</option>
+          <option value="3">В очках</option>
+          <option value="4">Ветеран</option>
+          <option value="5">В кепке</option>
+        </select>
+      </div>
       <div class="menu-buttons">
         <button id="btn-settings-back" class="btn primary">Назад</button>
       </div>
@@ -166,6 +203,18 @@
           <div class="section-title">2. Черты характера (зелёные тратят очки, красные дают очки)</div>
           <div id="trait-list" class="trait-list"></div>
         </div>
+      </div>
+      <div class="char-face-section">
+        <div class="section-title">3. Выберите лицо выжившего</div>
+        <div id="char-face-picker" class="face-picker"></div>
+        <select id="face-select" class="btn hidden" aria-label="Лицо персонажа">
+          <option value="0">Выживший</option>
+          <option value="1">Бородач</option>
+          <option value="2">Рыжая</option>
+          <option value="3">В очках</option>
+          <option value="4">Ветеран</option>
+          <option value="5">В кепке</option>
+        </select>
       </div>
       <div class="char-footer">
         <button id="btn-char-back" class="btn">Назад</button>

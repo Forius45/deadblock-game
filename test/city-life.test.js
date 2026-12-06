@@ -1,0 +1,206 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { BLOCK, BLOCK_INFO } from '../src/constants.js';
+import { VoxelWorld } from '../src/world.js';
+import { VehicleFleet } from '../src/vehicles.js';
+import { FACE_PRESETS, createAvatar, obstacleTop, walkAxis } from '../src/player-body.js';
+import { DropManager } from '../src/drops.js';
+import { Inventory } from '../src/inventory.js';
+
+function city(seed = 42019) {
+  const scene = new THREE.Scene();
+  const world = new VoxelWorld(scene, new THREE.Texture());
+  world.seed = seed;
+  for (let x = -1; x <= 2; x++) for (let z = -1; z <= 2; z++) world.generateChunkData(x, z);
+  return { world, scene };
+}
+
+test('two-cell bed is atomic across a chunk border and breaks from either end', () => {
+  const { world } = city();
+  for (const sign of [-1, 1]) {
+    const x = sign > 0 ? 15 : 16;
+    assert.equal(
+      world.placeBed(x, 7, 8, sign, 0, (bx) => bx !== x),
+      false
+    );
+    assert.equal(world.getBlock(x, 7, 8), BLOCK.AIR);
+    assert.equal(world.placeBed(x, 7, 8, sign, 0), true);
+    assert.equal(world.getBlock(15, 7, 8), BLOCK.BED_HEAD_X);
+    assert.equal(world.getBlock(16, 7, 8), BLOCK.BED_FOOT_X);
+    world.breakBed(x, 7, 8);
+    assert.equal(world.getBlock(15, 7, 8), BLOCK.AIR);
+    assert.equal(world.getBlock(16, 7, 8), BLOCK.AIR);
+  }
+});
+
+test('generated stair flights can be walked from the approach to the landing', () => {
+  let checked = new Set();
+  for (const seed of [42019, 13699]) {
+    const { world } = city(seed);
+    for (let x = -14; x < 40; x++)
+      for (let z = -14; z < 40; z++)
+        for (const y of [7, 11]) {
+          const direction = BLOCK_INFO[world.getBlock(x, y, z)]?.stair;
+          if (
+            !direction ||
+            BLOCK_INFO[world.getBlock(x - direction, y - 1, z)]?.stair ||
+            !BLOCK_INFO[world.getBlock(x + direction, y + 1, z)]?.stair
+          )
+            continue;
+          const p = { pos: new THREE.Vector3(x + 0.5 - direction, y + 0.001, z + 0.5), onGround: true };
+          assert.equal(obstacleTop(world, p.pos.x, p.pos.y, p.pos.z), -Infinity);
+          for (let i = 0; i < 100; i++) walkAxis(world, p, 'x', direction * 0.052, () => false);
+          assert.ok(Math.abs(p.pos.y - y - 4) < 0.01, 'ceiling blocks stair flight');
+          assert.ok((p.pos.x - x - 0.5) * direction >= 4, 'landing is obstructed');
+          checked.add(direction);
+        }
+  }
+  assert.equal(checked.size, 2);
+});
+
+test('a sedan drives, reverses, steers and stops at a wall, then survives a round trip through the save', () => {
+  const { world, scene } = city();
+  const fleet = new VehicleFleet(scene, world);
+  const p = new THREE.Vector3(21.5, 7, 8.8);
+  fleet.sync(p);
+  const car = fleet.nearest(p);
+  assert.equal(car.id, '21,10');
+  fleet.driver = car;
+  const start = car.x;
+  for (let i = 0; i < 20; i++) fleet.drive(0.05, 1, 0, false);
+  assert.ok(car.x < start - 3);
+  for (let i = 0; i < 20; i++) fleet.drive(0.05, 0, 0, true);
+  const stopped = car.x;
+  for (let i = 0; i < 12; i++) fleet.drive(0.05, -1, 1, false);
+  assert.ok(car.x > stopped && car.yaw > Math.PI / 2);
+  car.speed = 0;
+  car.yaw = Math.PI / 2;
+  const wall = Math.floor(car.x) - 5;
+  for (let z = 7; z <= 13; z++) world.setBlock(wall, 7, z, BLOCK.BRICK);
+  for (let i = 0; i < 90; i++) fleet.drive(0.05, 1, 0, false);
+  assert.ok(car.x >= wall + 1 + 1.93);
+  assert.equal(car.speed, 0);
+  const exit = fleet.exitPoint((x, y, z) => fleet.touches(x, y, z));
+  assert.ok(exit);
+  const saved = fleet.serialize();
+  fleet.clear();
+  fleet.restore(saved, exit);
+  assert.equal(fleet.driver.x, car.x);
+  assert.equal(fleet.live.get(car.id), fleet.driver);
+  assert.equal(fleet.serialize().moved.length, 1);
+});
+
+test('a thrown item can be picked up in place, while a wall blocks manual collection', () => {
+  const { scene, world } = city();
+  const manager = new DropManager(scene, world, null, {});
+  manager.getMaterialForItem = () => new THREE.MeshBasicMaterial();
+  const inventory = new Inventory(),
+    pos = new THREE.Vector3(8.5, 7.001, 8.5);
+  manager.spawn('pistol', 1, 9.5, 7.8, 8.5, { throwDirection: new THREE.Vector3(1, 0, 0), ammo: 6 });
+  for (let i = 0; i < 60; i++) manager.update(0.05, pos, inventory);
+  assert.equal(inventory.slots[0].ammo, 6);
+  manager.spawn('nails', 2, 10.5, 7.5, 8.5);
+  world.setBlock(9, 7, 8, BLOCK.BRICK);
+  manager.update(0, pos, inventory, null, true);
+  assert.equal(inventory.countItem('nails'), 0);
+  world.setBlock(9, 7, 8, BLOCK.AIR);
+  manager.update(0, pos, inventory, null, true);
+  assert.equal(inventory.countItem('nails'), 2);
+});
+
+test('intact parked cars in a saved city become drivable and dismantled cars stay dismantled', () => {
+  const { world } = city();
+  world.updateAround = () => world.generateChunkData(1, 0);
+  world.generate(42019, {}, 21, 10, 2);
+  assert.ok(world.chunkData.get('1,0').parking.some(car => car.id === '21,10'));
+  assert.equal(world.getBlock(21, 7, 10), BLOCK.AIR);
+  world.generate(42019, { '20,7,10': BLOCK.AIR }, 21, 10, 2);
+  assert.equal(world.getBlock(21, 7, 10), BLOCK.CAR_CABIN_X);
+  assert.ok(!world.chunkData.get('1,0').parking.some(car => car.id === '21,10'));
+  world.generate(42019, { '20,7,10': BLOCK.BRICK }, 21, 10, 2, [{ id: '21,10' }]);
+  assert.equal(world.getBlock(20, 7, 10), BLOCK.BRICK);
+  assert.equal(world.getBlock(21, 7, 10), BLOCK.AIR);
+});
+
+test('drops against a wall seam stay clear and pickable, and drops rescue out of placed blocks', () => {
+  const { scene, world } = city();
+  const manager = new DropManager(scene, world, null, {});
+  manager.getMaterialForItem = () => new THREE.MeshBasicMaterial();
+  const inventory = new Inventory();
+  world.setBlock(10, 7, 8, BLOCK.BRICK);
+  // Spawn right on the seam against the wall at x=10.0
+  manager.spawn('nails', 3, 9.999, 7.2, 8.5);
+  assert.ok(manager.drops[0].pos.x <= 9.85, 'drop should stay clear of wall seam');
+  manager.drops[0].age = 1;
+  // Place a block directly on top of the drop and ensure update rescues it
+  world.setBlock(9, 7, 8, BLOCK.STONE);
+  manager.update(0.05, new THREE.Vector3(8.5, 7.001, 8.5), inventory);
+  assert.equal(world.isSolid(Math.floor(manager.drops[0].pos.x), Math.floor(manager.drops[0].pos.y), Math.floor(manager.drops[0].pos.z)), false);
+  // Clear stone and ensure drop is picked up cleanly
+  world.setBlock(9, 7, 8, BLOCK.AIR);
+  manager.update(0.05, new THREE.Vector3(8.5, 7.001, 8.5), inventory, null, true);
+  assert.equal(inventory.countItem('nails'), 3);
+});
+
+test('every generated house door opens into an unobstructed interior entry cell', () => {
+  for (const seed of [42019, 13699, 77321]) {
+    const { world } = city(seed);
+    let doorsChecked = 0;
+    for (let x = -12; x < 42; x++) {
+      for (let z = -12; z < 42; z++) {
+        if (world.getBlock(x, 7, z) !== BLOCK.DOOR_CLOSED) continue;
+        doorsChecked++;
+        const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+        const clearSides = neighbors.filter(([dx, dz]) =>
+          !world.isSolid(x + dx, 7, z + dz) && !world.isSolid(x + dx, 8, z + dz)
+        );
+        assert.ok(clearSides.length >= 2, `Door at ${x},${z} blocked inside or outside (seed ${seed})`);
+      }
+    }
+    assert.ok(doorsChecked >= 4);
+  }
+});
+
+test('Project Zomboid vehicle systems: ignition, headlights, fuel, steering wheel, damage and repair', () => {
+  const { world, scene } = city();
+  const fleet = new VehicleFleet(scene, world);
+  const p = new THREE.Vector3(21.5, 7, 8.8);
+  fleet.sync(p);
+  const car = fleet.nearest(p);
+  fleet.driver = car;
+
+  assert.equal(car.engineOn, false);
+  assert.equal(fleet.toggleEngine(car), true);
+  assert.equal(fleet.toggleHeadlights(car), true);
+  assert.equal(fleet.beamGroup.visible, true);
+
+  const initialFuel = car.fuel;
+  for (let i = 0; i < 15; i++) fleet.drive(0.05, 1, 1, false);
+  assert.ok(car.fuel < initialFuel, 'driving should consume fuel');
+  assert.ok(Math.abs(car.mesh.userData.steeringWheel.rotation.z) > 0.2, 'steering wheel should turn');
+  assert.ok(Math.abs(car.mesh.userData.frontPivots[0].rotation.y) > 0.1, 'front wheels should steer');
+
+  fleet.damage(car, 40);
+  const damagedCond = car.condition;
+  assert.equal(fleet.repair(car, 25), true);
+  assert.equal(car.condition, Math.min(100, damagedCond + 25));
+
+  const saved = fleet.serialize();
+  fleet.clear();
+  fleet.restore(saved, new THREE.Vector3(car.x, car.y, car.z));
+  assert.equal(fleet.driver.headlights, true);
+  assert.equal(fleet.driver.condition, car.condition);
+});
+
+test('all avatar face presets build valid 3D meshes and bed collision height is realistic', () => {
+  const avatar = createAvatar();
+  assert.ok(FACE_PRESETS.length >= 6);
+  for (const preset of FACE_PRESETS) {
+    avatar.setFace(preset.id);
+    assert.ok(avatar.children[0].geometry.attributes.position.count > 100);
+  }
+  const { world } = city();
+  assert.equal(world.placeBed(8, 7, 8, 1, 0), true);
+  assert.ok(Math.abs(obstacleTop(world, 8.5, 7.0, 8.5) - 7.56) < 0.01);
+});

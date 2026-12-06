@@ -809,6 +809,8 @@ html, body {
 }
 
 .char-footer {
+  flex-wrap: wrap;
+  align-items: center;
   margin-top: 14px;
   padding-top: 12px;
   border-top: 2px solid #403a32;
@@ -945,5 +947,163 @@ html, body {
   #controls-hint {
     max-width: 240px;
     font-size: 11px;
+  }
+}
+
+#current-face-row[hidden] { display: none; }
+
+/* Face Customization Portrait Cards */
+.char-face-section {
+  margin-top: 10px;
+}
+
+.face-picker {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+#settings-face-picker {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.face-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px;
+  background: #27231f;
+  border: 2px solid #574e44;
+  color: #e5dccd;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.1s, background 0.1s;
+}
+
+.face-card:hover {
+  border-color: #d6a447;
+  background: #332d27;
+}
+
+.face-card.selected {
+  border-color: #f0c254;
+  background: #3d3122;
+  box-shadow: inset 0 0 0 1px #f0c254;
+}
+
+.face-card canvas {
+  width: 48px;
+  height: 48px;
+  image-rendering: pixelated;
+  border: 1px solid #3c362e;
+}
+
+/* Project Zomboid Vehicle Dashboard HUD */
+#vehicle-hud {
+  position: absolute;
+  bottom: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 450px);
+  background: rgba(18, 17, 15, 0.90);
+  border: 2px solid #6b6052;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.72), inset 0 0 0 1px #312c26;
+  padding: 8px 12px;
+  color: #f0e8db;
+  pointer-events: none;
+}
+
+.veh-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.veh-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  background: #2e2923;
+  border: 2px solid #d6a447;
+  color: #f6cf65;
+  font-weight: 900;
+  font-size: 14px;
+}
+
+.veh-speed {
+  font-size: 15px;
+  color: #f7f1e3;
+  min-width: 78px;
+}
+
+.veh-speed b {
+  font-size: 20px;
+  color: #7ee787;
+}
+
+.veh-pill {
+  font-size: 11px;
+  padding: 2px 7px;
+  background: #262320;
+  border: 1px solid #595046;
+  color: #c2b8aa;
+}
+
+.veh-pill.on {
+  border-color: #6cc474;
+  color: #9bf2a3;
+  background: #1d3020;
+}
+
+.veh-bars {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+
+.veh-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.veh-bar {
+  flex: 1;
+  height: 8px;
+  background: #141210;
+  border: 1px solid #524a40;
+}
+
+.veh-fill {
+  height: 100%;
+  transition: width 0.1s;
+}
+
+.veh-fill.fuel {
+  background: linear-gradient(90deg, #c97228, #e8b848);
+}
+
+.veh-fill.cond {
+  background: linear-gradient(90deg, #4b8dc2, #65c97a);
+}
+
+.veh-keys {
+  text-align: center;
+  font-size: 10.5px;
+  color: #b4aa9a;
+}
+
+@media (max-width: 720px) {
+  .face-picker {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

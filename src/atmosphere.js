@@ -250,7 +250,7 @@ const MAP_COLORS = {
   [BLOCK.GRASS_DEAD]: '#5c8f3b',
 };
 
-export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, baseWaypoint) {
+export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, baseWaypoint, vehicles = null) {
   const radius = 28; // blocks from center
   const step = 1;
   const scale = size / (radius * 2);
@@ -282,6 +282,22 @@ export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, b
     if (Math.abs(dx) < radius && Math.abs(dz) < radius) {
       ctx.fillStyle = lb.blockId === BLOCK.CAMPFIRE ? '#ff7711' : '#ffcc44';
       ctx.fillRect((dx + radius) * scale - 2, (dz + radius) * scale - 2, 4, 4);
+    }
+  }
+
+  // Drivable vehicles (cyan rectangles on radar!)
+  if (vehicles && vehicles.live) {
+    for (const car of vehicles.live.values()) {
+      const dx = car.x - playerPos.x;
+      const dz = car.z - playerPos.z;
+      if (Math.abs(dx) < radius && Math.abs(dz) < radius) {
+        ctx.save();
+        ctx.translate((dx + radius) * scale, (dz + radius) * scale);
+        ctx.rotate(-car.yaw);
+        ctx.fillStyle = car === vehicles.driver ? '#68f2ff' : '#4fb7d6';
+        ctx.fillRect(-2.2, -4.2, 4.4, 8.4);
+        ctx.restore();
+      }
     }
   }
 

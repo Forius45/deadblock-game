@@ -400,7 +400,12 @@ export class ViewModel3D {
       const prop = new THREE.Group();
       prop.position.set(0.43, -0.32, -0.64);
       prop.rotation.set(0.25, 0.48, 0.12);
-      const parts = item.id === 'door' ? doorModel(false, false, true) : BLOCK_MODELS[BLOCK_INFO[item.blockId].customMesh];
+      let parts = item.id === 'door' ? doorModel(false, false, true) : BLOCK_MODELS[BLOCK_INFO[item.blockId].customMesh];
+      if (item.id === 'bed') {
+        parts = [BLOCK_MODELS.bed_head_z, BLOCK_MODELS.bed_foot_z].flatMap((half, index) =>
+          half.map(([x,y,z,X,Y,Z,tile]) => [x,y,z+index-.5,X,Y,Z+index-.5,tile]));
+        prop.scale.setScalar(.78);
+      }
       for (const [x0, y0, z0, x1, y1, z1, tile] of parts) {
         this.addBox(prop, (x1 - x0) * 0.38, (y1 - y0) * 0.38, (z1 - z0) * 0.38,
           (x0 + x1 - 1) * 0.19, (y0 + y1 - 1) * 0.19, (z0 + z1 - 1) * 0.19, this.makeTileMaterial(tile));

@@ -69,6 +69,68 @@ class SoundEngine {
     src.stop(now + duration);
   }
 
+  engine(speed) {
+    if (!this.ctx) return;
+    if (speed === null || this.volume === 0) {
+      if (this.motor) {
+        this.motor.osc.stop();
+        this.motor.osc.disconnect();
+        this.motor.sub.stop();
+        this.motor.sub.disconnect();
+        this.motor.filter.disconnect();
+        this.motor.gain.disconnect();
+        this.motor = null;
+      }
+      return;
+    }
+    if (!this.motor) {
+      const osc = this.ctx.createOscillator();
+      const sub = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      sub.type = 'triangle';
+      osc.frequency.value = 46;
+      sub.frequency.value = 23;
+      filter.type = 'lowpass';
+      filter.frequency.value = 180;
+      gain.gain.value = 0;
+      osc.connect(filter);
+      sub.connect(filter);
+      filter.connect(gain).connect(this.ctx.destination);
+      osc.start();
+      sub.start();
+      this.motor = { osc, sub, filter, gain };
+    }
+    const now = this.ctx.currentTime;
+    const rpm = Math.abs(speed);
+    const freq = 44 + rpm * 4.4;
+    this.motor.osc.frequency.setTargetAtTime(freq, now, 0.10);
+    this.motor.sub.frequency.setTargetAtTime(freq * 0.5, now, 0.10);
+    this.motor.filter.frequency.setTargetAtTime(170 + rpm * 24, now, 0.10);
+    this.motor.gain.gain.setTargetAtTime(this.volume * (0.045 + rpm * 0.004), now, 0.08);
+  }
+
+  carStart() {
+    this.playTone(75, 110, 0.10, 'sawtooth', 0.14);
+    setTimeout(() => this.playTone(85, 135, 0.12, 'sawtooth', 0.16), 115);
+    setTimeout(() => this.playTone(62, 48, 0.22, 'triangle', 0.18), 240);
+  }
+
+  carHorn() {
+    this.playTone(392, 390, 0.32, 'sawtooth', 0.16);
+    this.playTone(494, 492, 0.32, 'sawtooth', 0.14);
+  }
+
+  carCrash() {
+    this.playNoise(0.28, 850, 'lowpass', 0.55);
+    this.playTone(135, 38, 0.26, 'sawtooth', 0.34);
+  }
+
+  tireScreech() {
+    this.playNoise(0.14, 1850, 'bandpass', 0.15);
+  }
+
   step() {
     this.playNoise(0.06, 480 + Math.random() * 200, 'bandpass', 0.14);
   }
