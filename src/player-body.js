@@ -201,6 +201,32 @@ export function createAvatar() {
   arms[1].add(heldProp);
   const propGeos = new Map();
 
+  // Dynamic 3rd-person equipped backpack on the survivor's back!
+  const bagMesh = new Mesh(undefined, avatarMaterial);
+  bagMesh.visible = false;
+  group.add(bagMesh);
+  const bagGeos = new Map();
+
+  group.setBackpack = (bagId) => {
+    if (!bagId) {
+      bagMesh.visible = false;
+      return;
+    }
+    if (!bagGeos.has(bagId)) {
+      const color = bagId === 'school_bag' ? 0x3f6587 : bagId === 'hiking_bag' ? 0x9c4c34 : 0x4a5e3f;
+      const w = bagId === 'military_bag' ? 0.48 : bagId === 'hiking_bag' ? 0.44 : 0.38;
+      const h = bagId === 'military_bag' ? 0.56 : bagId === 'hiking_bag' ? 0.50 : 0.42;
+      const d = bagId === 'military_bag' ? 0.24 : bagId === 'hiking_bag' ? 0.20 : 0.16;
+      bagGeos.set(bagId, boxModel([
+        [0, 1.08, 0.22 + d * 0.2, w, h, d, color],
+        [0, 0.96, 0.22 + d * 0.72, w * 0.78, h * 0.42, 0.08, shadeHex(color, 1.15)],
+        [0, 1.08 + h * 0.42, 0.22 + d * 0.2, w + 0.02, 0.07, d + 0.02, 0x2b2f2c],
+      ]));
+    }
+    bagMesh.geometry = bagGeos.get(bagId);
+    bagMesh.visible = true;
+  };
+
   group.setHeldItem = (item) => {
     if (!item) {
       heldProp.visible = false;
@@ -246,10 +272,9 @@ export function createAvatar() {
         [0, 1.51, 0, 0.43, 0.44, 0.41, skin],
         [-0.225, 1.50, 0.01, 0.04, 0.11, 0.09, skinDark],
         [0.225, 1.50, 0.01, 0.04, 0.11, 0.09, skinDark],
-        // Torso, belt & backpack
+        // Torso & belt (backpack rendered separately when equipped!)
         [0, 1.04, 0, 0.55, 0.55, 0.31, coat],
         [0, 0.79, 0, 0.56, 0.08, 0.33, 0x3b352c],
-        [0, 1.08, 0.21, 0.40, 0.43, 0.16, 0x514b3b],
         // Nose & mouth
         [0, 1.45, -0.21, 0.075, 0.06, 0.04, skinDark],
         [0, 1.375, -0.208, 0.13, 0.032, 0.02, lipColor],

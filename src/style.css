@@ -1107,3 +1107,43 @@ html, body {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* Backpack Equipment Bar & Chest Storage Modal */
+.backpack-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: #25221e;
+  border: 2px solid #574e43;
+  font-size: 12px;
+  color: #e6dccb;
+}
+
+#inv-grid-backpack {
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.chest-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-top: 10px;
+}
+
+.chest-grid,
+.chest-player-grid {
+  grid-template-columns: repeat(6, 52px);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+@media (max-width: 820px) {
+  .chest-body {
+    grid-template-columns: 1fr;
+  }
+}

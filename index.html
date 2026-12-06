@@ -237,6 +237,10 @@
 
       <div id="pane-inv" class="inv-body">
         <div class="inv-left">
+          <div id="backpack-bar" class="backpack-bar">
+            <div id="backpack-info">🎒 Рюкзак: не надет (найдите на стеллажах или скрафтите)</div>
+            <button id="btn-unequip-bag" class="btn small hidden" type="button">Снять</button>
+          </div>
           <div class="inventory-heading">
             <div class="section-title">Рюкзак</div>
             <div id="inv-capacity"></div>
@@ -274,6 +278,29 @@
       <div id="pane-skills" class="pz-pane hidden">
         <div class="section-title">Уровни навыков выжившего (прокачиваются действиями и книгами!)</div>
         <div id="skills-list" class="skills-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CHEST STORAGE MODAL -->
+  <div id="menu-chest" class="screen hidden">
+    <div class="panel inv-panel chest-panel">
+      <div class="inv-header">
+        <h2 style="margin:0; font-size:20px; color:#f0c254;">📦 СУНДУК (кликните по предмету для переноса)</h2>
+        <div style="display:flex; gap:8px;">
+          <button id="btn-chest-take-all" class="btn small primary" type="button">Забрать всё</button>
+          <button id="btn-close-chest" class="btn small" type="button">Закрыть [E]</button>
+        </div>
+      </div>
+      <div class="chest-body">
+        <div>
+          <div class="section-title">Хранилище сундука (18 слотов)</div>
+          <div id="chest-grid" class="inv-grid chest-grid"></div>
+        </div>
+        <div>
+          <div class="section-title">Ваш инвентарь (клик — положить в сундук)</div>
+          <div id="chest-player-grid" class="inv-grid chest-player-grid"></div>
+        </div>
       </div>
     </div>
   </div>

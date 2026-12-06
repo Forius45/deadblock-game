@@ -46,6 +46,15 @@ export const BLOCK = {
   BED_FOOT_X: 43,
   STAIRS_EAST: 44,
   STAIRS_WEST: 45,
+  MOSSY_CONCRETE: 46,
+  MOSSY_BRICK: 47,
+  PLASTER: 48,
+  ROOF_SHINGLES: 49,
+  VINES: 50,
+  JUNGLE_BUSH: 51,
+  FURNACE: 52,
+  WORKBENCH: 53,
+  CHEST: 54,
 };
 
 const pavement = {
@@ -95,7 +104,16 @@ export const BLOCK_INFO = {
   [BLOCK.CAR_TRUNK_Z]: { ...cityProp, name: 'Багажник машины', tile: { all: 19 }, customMesh: 'car_trunk_z' },
   [BLOCK.AWNING_X]: { ...cityProp, solid: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_x' },
   [BLOCK.AWNING_Z]: { ...cityProp, solid: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_z' },
-  [BLOCK.SHELF]: { ...cityProp, name: 'Стеллаж', tile: { all: 27 }, customMesh: 'shelf' },
+  [BLOCK.SHELF]: { ...cityProp, name: 'Стеллаж', isShelf: true, tile: { all: 27 }, customMesh: 'shelf' },
+  [BLOCK.MOSSY_CONCRETE]: { name: 'Заросший бетон', solid: true, transparent: false, hardness: 1.9, stone: true, dropItem: 'stone', dropCount: 1, tile: { all: 32 } },
+  [BLOCK.MOSSY_BRICK]: { name: 'Заросший кирпич', solid: true, transparent: false, hardness: 1.7, stone: true, dropItem: 'stone', dropCount: 1, tile: { all: 33 } },
+  [BLOCK.PLASTER]: { name: 'Штукатурка', solid: true, transparent: false, hardness: 1.5, stone: true, dropItem: 'stone', dropCount: 1, tile: { all: 34 } },
+  [BLOCK.ROOF_SHINGLES]: { name: 'Черепица', solid: true, transparent: false, hardness: 1.1, wood: true, dropItem: 'planks', dropCount: 1, tile: { all: 36 } },
+  [BLOCK.VINES]: { name: 'Лианы', solid: false, transparent: true, hardness: 0.2, dropItem: 'cloth', dropCount: 1, dropChance: 0.3, tile: { all: 35 }, customMesh: 'vines' },
+  [BLOCK.JUNGLE_BUSH]: { name: 'Заросли', solid: false, transparent: true, hardness: 0.25, dropItem: 'cloth', dropCount: 1, dropChance: 0.35, tile: { all: 40 }, customMesh: 'jungle_bush' },
+  [BLOCK.FURNACE]: { name: 'Печка', solid: true, transparent: true, hardness: 1.8, stone: true, isFurnace: true, light: true, lightColor: 0xff8a33, lightDist: 13, dropItem: 'furnace', dropCount: 1, tile: { all: 37 }, customMesh: 'furnace' },
+  [BLOCK.WORKBENCH]: { name: 'Верстак', solid: true, transparent: true, hardness: 1.2, wood: true, isWorkbench: true, dropItem: 'workbench', dropCount: 1, tile: { all: 38 }, customMesh: 'workbench' },
+  [BLOCK.CHEST]: { name: 'Сундук', solid: true, transparent: true, hardness: 1.1, wood: true, isChest: true, dropItem: 'chest', dropCount: 1, tile: { all: 39 }, customMesh: 'chest' },
 };
 
 // Paired beds always run from head to foot along the positive axis.
@@ -530,18 +548,88 @@ export const ITEMS = {
     poisonChance: 0.5,
     weight: 0.6,
     stack: 16,
-    desc: 'Опасно пить некипячёной! Прокипятите у Костра в чистую Бутылку воды.',
+    desc: 'Опасно пить некипячёной! Прокипятите у Костра или Печки в чистую Бутылку воды.',
+  },
+  furnace: {
+    id: 'furnace',
+    name: 'Печка',
+    type: 'block',
+    blockId: BLOCK.FURNACE,
+    weight: 3.2,
+    stack: 4,
+    desc: 'ПКМ — поставить печку (можно в доме!). Готовит еду, кипятит воду, плавит камень в металл и греет.',
+  },
+  workbench: {
+    id: 'workbench',
+    name: 'Верстак',
+    type: 'block',
+    blockId: BLOCK.WORKBENCH,
+    weight: 2.8,
+    stack: 4,
+    desc: 'ПКМ — поставить верстак. Открывает продвинутый крафт (рюкзаки, наборы, снаряжение) и ускоряет прокачку.',
+  },
+  chest: {
+    id: 'chest',
+    name: 'Сундук',
+    type: 'block',
+    blockId: BLOCK.CHEST,
+    weight: 2.0,
+    stack: 8,
+    desc: 'ПКМ — поставить сундук. ПКМ по сундуку — открыть хранилище на 18 слотов для припасов.',
+  },
+  school_bag: {
+    id: 'school_bag',
+    name: 'Школьный рюкзак',
+    type: 'backpack',
+    extraSlots: 6,
+    weightBonus: 8,
+    weightReduction: 0.15,
+    bagColor: 0x3f5e7a,
+    weight: 0.6,
+    stack: 1,
+    desc: 'ПКМ или «Надеть»: +6 слотов, +8 кг грузоподъёмности и -15% веса вещей в рюкзаке.',
+  },
+  hiking_bag: {
+    id: 'hiking_bag',
+    name: 'Походный рюкзак',
+    type: 'backpack',
+    extraSlots: 12,
+    weightBonus: 16,
+    weightReduction: 0.25,
+    bagColor: 0x8f4c34,
+    weight: 0.9,
+    stack: 1,
+    desc: 'ПКМ или «Надеть»: +12 слотов, +16 кг грузоподъёмности и -25% веса вещей в рюкзаке.',
+  },
+  military_bag: {
+    id: 'military_bag',
+    name: 'Военный рюкзак',
+    type: 'backpack',
+    extraSlots: 18,
+    weightBonus: 26,
+    weightReduction: 0.35,
+    bagColor: 0x45583c,
+    weight: 1.2,
+    stack: 1,
+    desc: 'ПКМ или «Надеть»: +18 слотов, +26 кг грузоподъёмности и -35% веса вещей в рюкзаке!',
   },
 };
 
 export const MAX_CARRY_WEIGHT = 20;
 
-// Crafting recipes (Survival + PZ Meds + Campfire Cooking + All Tools!)
+// Crafting recipes (Survival + PZ Meds + Campfire/Furnace Cooking + Workbench + Backpacks!)
 export const RECIPES = [
   { id: 'craft_planks', output: { id: 'planks', count: 4 }, inputs: [{ id: 'wood', count: 1 }] },
   { id: 'craft_nails', output: { id: 'nails', count: 8 }, inputs: [{ id: 'metal', count: 1 }] },
   { id: 'craft_cooked_food', needsCampfire: true, output: { id: 'cooked_food', count: 1 }, inputs: [{ id: 'raw_food', count: 1 }] },
   { id: 'craft_boil_water', needsCampfire: true, output: { id: 'water', count: 1 }, inputs: [{ id: 'dirty_water', count: 1 }] },
+  { id: 'smelt_metal', needsFurnace: true, output: { id: 'metal', count: 2 }, inputs: [{ id: 'stone', count: 3 }, { id: 'wood', count: 1 }] },
+  { id: 'craft_chest', output: { id: 'chest', count: 1 }, inputs: [{ id: 'planks', count: 6 }, { id: 'metal', count: 1 }] },
+  { id: 'craft_workbench', output: { id: 'workbench', count: 1 }, inputs: [{ id: 'planks', count: 6 }, { id: 'metal', count: 2 }, { id: 'nails', count: 4 }] },
+  { id: 'craft_furnace', output: { id: 'furnace', count: 1 }, inputs: [{ id: 'stone', count: 8 }, { id: 'metal', count: 2 }] },
+  { id: 'craft_school_bag', output: { id: 'school_bag', count: 1 }, inputs: [{ id: 'cloth', count: 5 }, { id: 'nails', count: 2 }] },
+  { id: 'craft_hiking_bag', needsWorkbench: true, output: { id: 'hiking_bag', count: 1 }, inputs: [{ id: 'cloth', count: 8 }, { id: 'metal', count: 2 }, { id: 'nails', count: 4 }] },
+  { id: 'craft_military_bag', needsWorkbench: true, output: { id: 'military_bag', count: 1 }, inputs: [{ id: 'cloth', count: 12 }, { id: 'metal', count: 4 }, { id: 'nails', count: 8 }] },
   { id: 'craft_barricade', output: { id: 'barricade', count: 2 }, inputs: [{ id: 'planks', count: 3 }, { id: 'metal', count: 1 }] },
   { id: 'craft_door', output: { id: 'door', count: 1 }, inputs: [{ id: 'planks', count: 4 }] },
   { id: 'craft_bed', output: { id: 'bed', count: 1 }, inputs: [{ id: 'planks', count: 3 }, { id: 'cloth', count: 3 }] },
@@ -565,7 +653,7 @@ export const RECIPES = [
 ];
 
 export const WORLD_SIZE_X = 96;
-export const WORLD_SIZE_Y = 28;
+export const WORLD_SIZE_Y = 36;
 export const WORLD_SIZE_Z = 96;
 export const CHUNK_SIZE = 16;
 

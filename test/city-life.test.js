@@ -7,6 +7,8 @@ import { VehicleFleet } from '../src/vehicles.js';
 import { FACE_PRESETS, createAvatar, obstacleTop, walkAxis } from '../src/player-body.js';
 import { DropManager } from '../src/drops.js';
 import { Inventory } from '../src/inventory.js';
+import { WildlifeManager } from '../src/wildlife.js';
+import { AtmosphereSystem } from '../src/atmosphere.js';
 
 function city(seed = 42019) {
   const scene = new THREE.Scene();
@@ -203,4 +205,80 @@ test('all avatar face presets build valid 3D meshes and bed collision height is 
   const { world } = city();
   assert.equal(world.placeBed(8, 7, 8, 1, 0), true);
   assert.ok(Math.abs(obstacleTop(world, 8.5, 7.0, 8.5) - 7.56) < 0.01);
+});
+
+test('overgrown jungle city generates varied buildings, vines, stations and rarer cars', () => {
+  const { world } = city(42019);
+  for (let x = -2; x <= 4; x++) for (let z = -2; z <= 4; z++) world.generateChunkData(x, z);
+  const found = new Set();
+  let totalCars = 0;
+  for (const chunk of world.chunkData.values()) {
+    totalCars += (chunk.parking || []).length;
+    for (const b of chunk.blocks) found.add(b);
+  }
+  assert.ok(found.has(BLOCK.VINES), 'city should have hanging jungle vines');
+  assert.ok(found.has(BLOCK.JUNGLE_BUSH), 'city should have lush overgrowth bushes');
+  assert.ok(found.has(BLOCK.MOSSY_CONCRETE) || found.has(BLOCK.MOSSY_BRICK), 'buildings should have mossy facades');
+  assert.ok(found.has(BLOCK.PLASTER) || found.has(BLOCK.ROOF_SHINGLES), 'city should have diverse cottage styles');
+  assert.ok(found.has(BLOCK.CHEST) && found.has(BLOCK.WORKBENCH), 'city should generate chests and workbenches');
+  // 49 chunks (~12 city blocks): rarer spawn should keep cars well below 1 per chunk
+  assert.ok(totalCars >= 1 && totalCars <= 14, `expected rarer cars, got ${totalCars}`);
+});
+
+test('backpacks expand slots, increase max weight, reduce carried weight and survive save/load', () => {
+  const inv = new Inventory();
+  inv.addItem('hiking_bag', 1);
+  inv.addItem('stone', 20);
+  const baseWeight = inv.getTotalWeight();
+  const baseSlots = inv.getSlotCount();
+  const res = inv.equipBackpack(0);
+  assert.equal(res.equipped, 'hiking_bag');
+  assert.equal(inv.getSlotCount(), baseSlots + 12);
+  assert.equal(inv.getWeightBonus(), 16);
+  // Put stone into backpack slot (index >= 9) to verify weight reduction
+  inv.slots[1] = null;
+  inv.slots[10] = { id: 'stone', count: 20 };
+  assert.ok(inv.getTotalWeight() < baseWeight);
+
+  const restored = new Inventory();
+  restored.deserialize(inv.serialize());
+  assert.equal(restored.backpack, 'hiking_bag');
+  assert.equal(restored.getSlotCount(), baseSlots + 12);
+
+  const shelfLoot = inv.rollShelfLoot();
+  assert.ok(shelfLoot.length >= 2);
+});
+
+test('furnace and workbench stations unlock smelting and advanced backpack crafting', () => {
+  const inv = new Inventory();
+  inv.addItem('stone', 6);
+  inv.addItem('wood', 2);
+  inv.addItem('cloth', 12);
+  inv.addItem('metal', 4);
+  inv.addItem('nails', 8);
+
+  assert.equal(inv.craft('smelt_metal', { nearFurnace: false }), false);
+  assert.equal(inv.craft('smelt_metal', { nearFurnace: true }), true);
+  assert.equal(inv.countItem('metal'), 6);
+
+  assert.equal(inv.craft('craft_military_bag', { nearWorkbench: false }), false);
+  assert.equal(inv.craft('craft_military_bag', { nearWorkbench: true }), true);
+  assert.equal(inv.countItem('military_bag'), 1);
+});
+
+test('wild animals spawn, react to hunting, and weather cycles are much slower', () => {
+  const { world, scene } = city();
+  const wildlife = new WildlifeManager(scene, world, null);
+  const deer = wildlife.spawnAnimal(8.5, 11.5, 'deer_stag');
+  const boar = wildlife.spawnAnimal(10.5, 11.5, 'boar');
+  const rabbit = wildlife.spawnAnimal(12.5, 11.5, 'rabbit');
+  assert.ok(deer && boar && rabbit);
+  const hit = wildlife.raycastHit(new THREE.Vector3(8.5, 8.0, 9.5), new THREE.Vector3(0, 0, 1), 5);
+  assert.equal(hit?.animal, deer);
+  let killed = false;
+  wildlife.damageAnimal(deer, 100, null, null, () => { killed = true; });
+  assert.equal(killed, true);
+
+  const atmo = new AtmosphereSystem(scene);
+  assert.ok(atmo.weatherTimer >= 240, 'clear weather should last at least 4 minutes');
 });

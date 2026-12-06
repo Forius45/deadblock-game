@@ -23,6 +23,7 @@ import {
 import { VoxelWorld } from './world.js';
 import { CITY_BASE, CITY_GROUND } from './city.js';
 import { ParticleSystem, ZombieManager } from './zombies.js';
+import { WildlifeManager } from './wildlife.js';
 import { DropManager } from './drops.js';
 import { AtmosphereSystem, renderMinimap } from './atmosphere.js';
 import { ViewModel3D } from './viewmodel.js';
@@ -33,7 +34,7 @@ import {
   TRAITS,
   ZomboidState,
 } from './zomboid.js';
-import { HOTBAR_SIZE, INVENTORY_SIZE, Inventory } from './inventory.js';
+import { CHEST_SIZE, HOTBAR_SIZE, INVENTORY_SIZE, Inventory } from './inventory.js';
 import { sound } from './audio.js';
 import {
   hasSaveGame,
@@ -94,8 +95,15 @@ const el = {
   menuPause: document.getElementById('menu-pause'),
   menuCharCreate: document.getElementById('menu-charcreate'),
   menuInventory: document.getElementById('menu-inventory'),
+  menuChest: document.getElementById('menu-chest'),
   menuGameover: document.getElementById('menu-gameover'),
   menuExit: document.getElementById('menu-exit'),
+  chestGrid: document.getElementById('chest-grid'),
+  chestPlayerGrid: document.getElementById('chest-player-grid'),
+  btnCloseChest: document.getElementById('btn-close-chest'),
+  btnChestTakeAll: document.getElementById('btn-chest-take-all'),
+  backpackInfo: document.getElementById('backpack-info'),
+  btnUnequipBag: document.getElementById('btn-unequip-bag'),
 
   charPoints: document.getElementById('char-points'),
   profList: document.getElementById('prof-list'),
@@ -265,8 +273,13 @@ const viewModel = new ViewModel3D(atlas.canvas);
 const dropMgr = new DropManager(scene, world, atlas.canvas, itemIcons, viewModel);
 const zombieMgr = new ZombieManager(scene, world, particles);
 zombieMgr.vehicles = fleet;
+const wildlifeMgr = new WildlifeManager(scene, world, particles);
+wildlifeMgr.vehicles = fleet;
 const inventory = new Inventory();
 const pz = new ZomboidState();
+const lootedShelves = new Set();
+const chestStorage = new Map(); // "x,y,z" -> Array<slot|null> (length CHEST_SIZE)
+let activeChestKey = null;
 
 let selectedProf = 'firefighter';
 let selectedTraits = new Set();
@@ -310,6 +323,8 @@ const playerDefaults = {
   crouching: false,
   underRoof: false,
   nearCampfire: false,
+  nearFurnace: false,
+  nearWorkbench: false,
   weatherHurtTimer: 0,
   moodleTimer: 0,
   shoveCooldown: 0,
@@ -375,8 +390,178 @@ function hideAllScreens() {
   el.menuSettings.classList.add('hidden');
   el.menuPause.classList.add('hidden');
   el.menuInventory.classList.add('hidden');
+  if (el.menuChest) el.menuChest.classList.add('hidden');
   el.menuGameover.classList.add('hidden');
   el.menuExit.classList.add('hidden');
+}
+
+function getMaxCarry() {
+  return pz.getMaxCarryWeight() + inventory.getWeightBonus();
+}
+
+function getStationFlags() {
+  return {
+    nearCampfire: player.nearCampfire,
+    nearFurnace: player.nearFurnace,
+    nearWorkbench: player.nearWorkbench,
+  };
+}
+
+function getOrCreateChest(key) {
+  if (!chestStorage.has(key)) {
+    chestStorage.set(key, new Array(CHEST_SIZE).fill(null));
+  }
+  return chestStorage.get(key);
+}
+
+function storeIntoChest(chest, itemId, count, ammo = 0) {
+  const def = ITEMS[itemId];
+  if (!def || count <= 0) return 0;
+  let remaining = count;
+  if (def.stack > 1) {
+    for (let i = 0; i < CHEST_SIZE && remaining > 0; i++) {
+      const s = chest[i];
+      if (s && s.id === itemId && s.count < def.stack) {
+        const add = Math.min(remaining, def.stack - s.count);
+        s.count += add;
+        remaining -= add;
+      }
+    }
+  }
+  for (let i = 0; i < CHEST_SIZE && remaining > 0; i++) {
+    if (!chest[i]) {
+      const add = Math.min(remaining, def.stack);
+      chest[i] = { id: itemId, count: add };
+      if (def.type === 'gun') {
+        chest[i].ammo = ammo || 0;
+        ammo = 0;
+      }
+      remaining -= add;
+    }
+  }
+  return count - remaining;
+}
+
+function renderChestModal() {
+  if (!activeChestKey || !el.chestGrid || !el.chestPlayerGrid) return;
+  const chest = getOrCreateChest(activeChestKey);
+  el.chestGrid.innerHTML = '';
+  for (let i = 0; i < CHEST_SIZE; i++) {
+    const slot = chest[i];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'slot';
+    if (slot && ITEMS[slot.id]) {
+      const img = document.createElement('img');
+      img.src = itemIcons[slot.id] || '';
+      img.alt = ITEMS[slot.id].name;
+      btn.title = `${ITEMS[slot.id].name} ×${slot.count} (клик — забрать)`;
+      btn.appendChild(img);
+      if (slot.count > 1) {
+        const cnt = document.createElement('span');
+        cnt.className = 'slot-count';
+        cnt.textContent = String(slot.count);
+        btn.appendChild(cnt);
+      }
+      btn.addEventListener('click', () => {
+        const taken = inventory.addItem(slot.id, slot.count, slot.ammo || 0);
+        if (taken > 0) {
+          slot.count -= taken;
+          if (slot.count <= 0) chest[i] = null;
+          sound.pickup();
+          updateHotbarUI();
+          updateWeaponHUD();
+          renderChestModal();
+        } else {
+          showToast('Рюкзак полон!');
+        }
+      });
+    }
+    el.chestGrid.appendChild(btn);
+  }
+
+  el.chestPlayerGrid.innerHTML = '';
+  for (let i = 0; i < inventory.slots.length; i++) {
+    const slot = inventory.slots[i];
+    const btn = createSlotElement(i, i < HOTBAR_SIZE, true);
+    if (slot && ITEMS[slot.id]) {
+      btn.title = `${ITEMS[slot.id].name} ×${slot.count} (клик — положить в сундук)`;
+      btn.addEventListener('click', () => {
+        const moved = storeIntoChest(chest, slot.id, slot.count, slot.ammo || 0);
+        if (moved > 0) {
+          slot.count -= moved;
+          if (slot.count <= 0) inventory.slots[i] = null;
+          sound.pickup();
+          updateHotbarUI();
+          updateWeaponHUD();
+          renderChestModal();
+        } else {
+          showToast('В сундуке нет места!');
+        }
+      });
+    }
+    el.chestPlayerGrid.appendChild(btn);
+  }
+}
+
+function openChest(key) {
+  activeChestKey = key;
+  setAppState('chest');
+}
+
+function equipBackpackFromSlot(index) {
+  const res = inventory.equipBackpack(index);
+  if (!res) return false;
+  avatar.setBackpack(inventory.backpack);
+  for (const extra of res.overflow) {
+    dropMgr.spawn(extra.id, extra.count, player.pos.x, player.pos.y + 0.9, player.pos.z, { ammo: extra.ammo });
+  }
+  sound.pickup();
+  const bagDef = ITEMS[res.equipped];
+  showToast(`🎒 Надет ${bagDef.name} (+${bagDef.extraSlots} сл., +${bagDef.weightBonus} кг)!`);
+  updateHotbarUI();
+  updateWeaponHUD();
+  if (appState === 'inventory' && activeInvTab === 'inv') renderInventoryModal();
+  return true;
+}
+
+function unequipPlayerBackpack() {
+  const res = inventory.unequipBackpack();
+  if (!res) return false;
+  avatar.setBackpack(null);
+  for (const extra of res.overflow) {
+    dropMgr.spawn(extra.id, extra.count, player.pos.x, player.pos.y + 0.9, player.pos.z, { ammo: extra.ammo });
+  }
+  sound.pickup();
+  showToast('Рюкзак снят.');
+  updateHotbarUI();
+  updateWeaponHUD();
+  if (appState === 'inventory' && activeInvTab === 'inv') renderInventoryModal();
+  return true;
+}
+
+function searchShelf(x, y, z) {
+  const key = `${x},${y},${z}`;
+  if (lootedShelves.has(key)) {
+    showToast('На этом стеллаже больше ничего нет.');
+    return;
+  }
+  lootedShelves.add(key);
+  const found = inventory.rollShelfLoot();
+  const names = [];
+  for (const item of found) {
+    const added = inventory.addItem(item.id, item.count);
+    const leftover = item.count - added;
+    if (leftover > 0) {
+      dropMgr.spawn(item.id, leftover, x + 0.5, y + 0.65, z + 0.5, { notify: true });
+    }
+    if (ITEMS[item.id]) names.push(`${ITEMS[item.id].name} ×${item.count}`);
+  }
+  gainSkillXp('foraging', 14);
+  sound.pickup();
+  updateHotbarUI();
+  updateWeaponHUD();
+  showToast(`🔍 Обыскан стеллаж: ${names.join(', ')}`);
 }
 
 function setInvTab(tabName) {
@@ -506,6 +691,11 @@ function setAppState(nextState) {
     swapSlotIdx = null;
     setInvTab(activeInvTab);
     exitPointerLockSafe();
+  } else if (nextState === 'chest') {
+    el.hud.classList.remove('hidden');
+    if (el.menuChest) el.menuChest.classList.remove('hidden');
+    renderChestModal();
+    exitPointerLockSafe();
   } else if (nextState === 'settings') {
     const inSession = settingsReturnTo === 'paused';
     document.querySelector('#current-face-row').hidden = !inSession;
@@ -588,7 +778,12 @@ function resetSession() {
   dropMgr.clear();
   fleet.clear();
   avatar.visible = false;
+  avatar.setBackpack(null);
   zombieMgr.clearAll();
+  wildlifeMgr.clearAll();
+  lootedShelves.clear();
+  chestStorage.clear();
+  activeChestKey = null;
   Object.assign(player, playerDefaults);
   player.vel.set(0, 0, 0);
   activeInvTab = 'inv';
@@ -632,6 +827,12 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
     const dist = 20 + Math.random() * 14;
     zombieMgr.spawnZombie(8.5 + Math.cos(angle) * dist, 8.5 + Math.sin(angle) * dist, false, CITY_GROUND + 1);
   }
+  // Spawn initial wild animals roaming the overgrown jungle streets (deer, boars, rabbits!)
+  for (let i = 0; i < 5; i++) {
+    const angle = (i / 5) * Math.PI * 2 + 0.9;
+    const dist = 16 + Math.random() * 16;
+    wildlifeMgr.spawnAnimal(8.5 + Math.cos(angle) * dist, 8.5 + Math.sin(angle) * dist, i < 2 ? 'deer_stag' : null);
+  }
 
   resumePlay();
   showToast('День 1: проверьте лагерь в сквере по метке на карте. Ищите ящики с припасами в зданиях.');
@@ -648,6 +849,23 @@ function continueSavedGame() {
   const saved = data.player;
   world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, data.generatorVersion ?? 1, data.vehicles?.moved);
   inventory.deserialize(data.inventory);
+  avatar.setBackpack(inventory.backpack);
+  if (Array.isArray(data.lootedShelves)) {
+    for (const k of data.lootedShelves) if (typeof k === 'string') lootedShelves.add(k);
+  }
+  if (data.chests && typeof data.chests === 'object') {
+    for (const [k, slots] of Object.entries(data.chests)) {
+      if (!Array.isArray(slots)) continue;
+      const arr = new Array(CHEST_SIZE).fill(null);
+      for (let i = 0; i < Math.min(CHEST_SIZE, slots.length); i++) {
+        const s = slots[i];
+        if (s && Object.hasOwn(ITEMS, s.id) && Number.isInteger(s.count) && s.count > 0) {
+          arr[i] = { id: s.id, count: Math.min(s.count, ITEMS[s.id].stack), ...(ITEMS[s.id].type === 'gun' ? { ammo: s.ammo || 0 } : {}) };
+        }
+      }
+      chestStorage.set(k, arr);
+    }
+  }
   dropMgr.restore(data.drops);
   if (data.pz) pz.deserialize(data.pz);
   else pz.reset('firefighter', []);
@@ -707,6 +925,8 @@ function performSave(silent = false) {
     inventory: inventory.serialize(),
     drops: dropMgr.serialize(),
     vehicles: fleet.serialize(),
+    lootedShelves: [...lootedShelves],
+    chests: Object.fromEntries(chestStorage),
     blockDamage: Object.fromEntries(world.blockDamage),
     player: {
       x: player.pos.x,
@@ -813,7 +1033,8 @@ function renderItemDetails(hoveredIndex = null) {
   const slot = inventory.slots[swapSlotIdx ?? hoveredIndex];
   const item = slot ? ITEMS[slot.id] : null;
   const selected = swapSlotIdx !== null && Boolean(item);
-  el.btnUseItem.classList.toggle('hidden', !selected || item.type !== 'consumable');
+  const canUse = item && (item.type === 'consumable' || item.type === 'backpack');
+  el.btnUseItem.classList.toggle('hidden', !selected || !canUse);
   el.btnDropItem.classList.toggle('hidden', !selected);
   if (!item) {
     el.invItemDesc.textContent = 'Выберите предмет. Второй щелчок по слоту переместит его.';
@@ -823,7 +1044,9 @@ function renderItemDetails(hoveredIndex = null) {
   name.textContent = `${item.name} ×${slot.count}`;
   const magazine = item.type === 'gun' ? ` В магазине: ${slot.ammo}/${item.magSize}.` : '';
   el.invItemDesc.replaceChildren(name, ` · ${item.desc}${magazine}`);
-  if (item.type === 'consumable') {
+  if (item.type === 'backpack') {
+    el.btnUseItem.textContent = 'Надеть';
+  } else if (item.type === 'consumable') {
     el.btnUseItem.textContent = item.givesSkillXp ? 'Прочитать'
       : item.thirst ? 'Выпить'
       : item.hunger ? 'Съесть'
@@ -835,8 +1058,18 @@ function renderInventoryModal() {
   const scroll = el.craftList.scrollTop;
   const focused = document.activeElement;
   if (!inventory.slots[swapSlotIdx]) swapSlotIdx = null;
+  const bagDef = inventory.getBackpackDef();
+  if (el.backpackInfo && el.btnUnequipBag) {
+    if (bagDef) {
+      el.backpackInfo.textContent = `🎒 ${bagDef.name} (+${bagDef.extraSlots} сл., +${bagDef.weightBonus} кг, -${Math.round(bagDef.weightReduction * 100)}% веса)`;
+      el.btnUnequipBag.classList.remove('hidden');
+    } else {
+      el.backpackInfo.textContent = '🎒 Рюкзак: не надет (ищите на стеллажах или скрафтите)';
+      el.btnUnequipBag.classList.add('hidden');
+    }
+  }
   const carryWeight = inventory.getTotalWeight();
-  const maxCarry = pz.getMaxCarryWeight();
+  const maxCarry = getMaxCarry();
   const overloaded = carryWeight > maxCarry;
   el.invCapacity.textContent = `${carryWeight.toFixed(1)} / ${maxCarry} кг${overloaded ? ' · перегруз' : ''}`;
   el.invCapacity.classList.toggle('overloaded', overloaded);
@@ -865,7 +1098,7 @@ function renderInventoryModal() {
     });
   };
 
-  for (let i = HOTBAR_SIZE; i < INVENTORY_SIZE; i++) {
+  for (let i = HOTBAR_SIZE; i < inventory.slots.length; i++) {
     const div = createSlotElement(i, false, true);
     bindSlotEvents(div, i);
     el.invGridBackpack.appendChild(div);
@@ -877,13 +1110,19 @@ function renderInventoryModal() {
     el.invGridHotbar.appendChild(div);
   }
 
-  // Crafting recipes list (supports Campfire Cooking!)
-  el.craftTitle.textContent = player.nearCampfire ? 'Крафт · у костра' : 'Крафт';
+  // Crafting recipes list (supports Campfire, Furnace & Workbench!)
+  const stations = getStationFlags();
+  const activeLabels = [];
+  if (stations.nearCampfire) activeLabels.push('Костёр');
+  if (stations.nearFurnace) activeLabels.push('Печка');
+  if (stations.nearWorkbench) activeLabels.push('Верстак');
+  el.craftTitle.textContent = activeLabels.length ? `Крафт · ${activeLabels.join(' + ')}` : 'Крафт';
   el.craftList.innerHTML = '';
   for (const r of RECIPES) {
     const outDef = ITEMS[r.output.id];
-    const can = inventory.canCraft(r, player.nearCampfire);
-    const needsRoom = !can && (!r.needsCampfire || player.nearCampfire) &&
+    const can = inventory.canCraft(r, stations);
+    const stationOk = inventory.meetsStations(r, stations);
+    const needsRoom = !can && stationOk &&
       r.inputs.every((input) => inventory.countItem(input.id) >= input.count);
 
     const row = document.createElement('div');
@@ -904,11 +1143,19 @@ function renderInventoryModal() {
 
     const reqs = document.createElement('div');
     reqs.className = 'craft-reqs';
-    const fireTag = r.needsCampfire
-      ? `<span class="${player.nearCampfire ? 'req-ok' : 'req-no'}">Костёр</span> • `
-      : '';
+    const stationTags = [];
+    if (r.needsCampfire) {
+      stationTags.push(`<span class="${stations.nearCampfire || stations.nearFurnace ? 'req-ok' : 'req-no'}">Костёр/Печка</span>`);
+    }
+    if (r.needsFurnace) {
+      stationTags.push(`<span class="${stations.nearFurnace ? 'req-ok' : 'req-no'}">Печка</span>`);
+    }
+    if (r.needsWorkbench) {
+      stationTags.push(`<span class="${stations.nearWorkbench ? 'req-ok' : 'req-no'}">Верстак</span>`);
+    }
+    const prefix = stationTags.length ? `${stationTags.join(' • ')} • ` : '';
     reqs.innerHTML =
-      fireTag +
+      prefix +
       r.inputs
         .map((inp) => {
           const have = inventory.countItem(inp.id);
@@ -923,13 +1170,14 @@ function renderInventoryModal() {
     const btn = document.createElement('button');
     btn.className = 'btn small primary';
     btn.dataset.recipeId = r.id;
-    btn.textContent = r.needsCampfire ? 'Приготовить' : 'Создать';
+    btn.textContent = r.needsFurnace ? 'Переплавить' : r.needsCampfire ? 'Приготовить' : 'Создать';
     btn.disabled = !can;
     btn.addEventListener('click', () => {
-      if (inventory.craft(r.id, player.nearCampfire)) {
+      if (inventory.craft(r.id, stations)) {
         sound.craft();
-        gainSkillXp(r.needsCampfire ? 'cooking' : 'carpentry', 18);
-        showToast(`${r.needsCampfire ? 'Приготовлено' : 'Создано'}: ${outDef.name} x${r.output.count}`);
+        const xp = stations.nearWorkbench ? 24 : 18;
+        gainSkillXp(r.needsCampfire ? 'cooking' : 'carpentry', xp);
+        showToast(`${r.needsFurnace ? 'Переплавлено' : r.needsCampfire ? 'Приготовлено' : 'Создано'}: ${outDef.name} x${r.output.count}`);
         updateHotbarUI();
         updateWeaponHUD();
         renderInventoryModal();
@@ -1185,6 +1433,15 @@ function onZombieKilled(zombie) {
   }
 }
 
+function onAnimalKilled(animal, pos) {
+  const meat = animal.kind === 'rabbit' ? 1 : animal.kind === 'boar' ? 2 : 2 + (Math.random() < 0.5 ? 1 : 0);
+  const hide = animal.kind === 'rabbit' ? 1 : 2;
+  dropMgr.spawn('raw_food', meat, pos.x, pos.y + 0.55, pos.z, { notify: true });
+  dropMgr.spawn('cloth', hide, pos.x + 0.15, pos.y + 0.55, pos.z, { notify: true });
+  gainSkillXp('foraging', 20);
+  showToast(`🦌 Добыт ${animal.name}! Выпало сырое мясо (×${meat}) и шкура/ткань (×${hide}).`);
+}
+
 function fireGun(item) {
   if (player.reloading || player.attackCooldown > 0) return;
   const slot = inventory.getSelectedSlot();
@@ -1210,8 +1467,9 @@ function fireGun(item) {
   else if (item.id === 'rifle') sound.rifleShot();
   else sound.pistolShot();
 
-  // Gunshot noise alerts zombies!
+  // Gunshot noise alerts zombies & startles wild animals!
   zombieMgr.alertNear(player.pos, 46);
+  wildlifeMgr.alertNear(player.pos, 44);
 
   const origin = eye.clone();
   const baseDir = getCameraDir();
@@ -1240,9 +1498,15 @@ function fireGun(item) {
     const blockHit = world.raycast(origin, dir, item.range, true);
     const maxDist = blockHit ? Math.max(0, blockHit.dist - 0.00001) : item.range;
     const zHit = zombieMgr.raycastHit(origin, dir, maxDist);
+    const aHit = wildlifeMgr.raycastHit(origin, dir, zHit ? zHit.dist : maxDist);
 
     let tracerEnd;
-    if (zHit) {
+    if (aHit && (!zHit || aHit.dist < zHit.dist)) {
+      hitAny = true;
+      tracerEnd = aHit.point;
+      const dmg = Math.round(item.damage * (1 + aimSkill * 0.08));
+      wildlifeMgr.damageAnimal(aHit.animal, dmg, aHit.point, dir, onAnimalKilled);
+    } else if (zHit) {
       hitAny = true;
       tracerEnd = zHit.point;
       const baseDmg = item.damage * (1 + aimSkill * 0.08);
@@ -1305,6 +1569,17 @@ function tryMeleeAttack(item, target) {
     gainSkillXp('melee', 7);
     zombieMgr.rememberTarget(zHit.zombie, player.pos, 9);
     if (!item?.silent) zombieMgr.alertNear(player.pos, 14);
+    player.hitmarkerTimer = 0.15;
+    return true;
+  }
+  const blockLimit = world.raycast(origin, dir, range, true);
+  const aHit = wildlifeMgr.raycastHit(origin, dir, blockLimit ? Math.max(0, blockLimit.dist - 0.001) : range);
+  if (aHit) {
+    player.attackCooldown = item?.cooldown || 0.42;
+    player.swingT = 1.0;
+    player.stamina = Math.max(0, player.stamina - 4);
+    sound.swing();
+    wildlifeMgr.damageAnimal(aHit.animal, dmg, aHit.point, dir, onAnimalKilled);
     player.hitmarkerTimer = 0.15;
     return true;
   }
@@ -1409,6 +1684,17 @@ function breakBlock(x, y, z, blockId) {
     world.breakDoorPair(x, y, z);
   } else {
     world.setBlock(x, y, z, BLOCK.AIR);
+  }
+  const blockKey = `${x},${y},${z}`;
+  lootedShelves.delete(blockKey);
+  if (info.isChest && chestStorage.has(blockKey)) {
+    const stored = chestStorage.get(blockKey);
+    for (const s of stored) {
+      if (s && ITEMS[s.id]) {
+        dropMgr.spawn(s.id, s.count, x + 0.5, y + 0.5, z + 0.5, { notify: true, ammo: s.ammo || 0 });
+      }
+    }
+    chestStorage.delete(blockKey);
   }
   worldStats.blocksMined++;
   zombieMgr.alertNear(player.pos, 9);
@@ -1552,7 +1838,33 @@ function handleRightClick() {
     return;
   }
 
+  // 1d. Searchable Shelf (ПКМ по стеллажу — обыск!)
+  if (hit && BLOCK_INFO[hit.blockId]?.isShelf) {
+    searchShelf(hit.x, hit.y, hit.z);
+    return;
+  }
+
+  // 1e. Storage Chest (ПКМ по сундуку — открыть хранилище!)
+  if (hit && BLOCK_INFO[hit.blockId]?.isChest) {
+    openChest(`${hit.x},${hit.y},${hit.z}`);
+    return;
+  }
+
+  // 1f. Furnace / Workbench (ПКМ — открыть крафт с активной станцией!)
+  if (hit && (BLOCK_INFO[hit.blockId]?.isFurnace || BLOCK_INFO[hit.blockId]?.isWorkbench)) {
+    if (BLOCK_INFO[hit.blockId].isFurnace) player.nearFurnace = true;
+    if (BLOCK_INFO[hit.blockId].isWorkbench) player.nearWorkbench = true;
+    activeInvTab = 'inv';
+    setAppState('inventory');
+    return;
+  }
+
   if (!item) return;
+
+  if (item.type === 'backpack') {
+    equipBackpackFromSlot(inventory.selected);
+    return;
+  }
 
   if (item.type === 'consumable') {
     useConsumable(inventory.selected);
@@ -1763,7 +2075,7 @@ function renderMoodles() {
   if (player.crouching) {
     list.push('<div class="moodle info">🤫 Скрытность (тихий шаг)</div>');
   }
-  if (inventory.getTotalWeight() > pz.getMaxCarryWeight()) {
+  if (inventory.getTotalWeight() > getMaxCarry()) {
     list.push('<div class="moodle warn">🎒 Перегруз (замедление)</div>');
   }
 
@@ -1881,6 +2193,7 @@ function updateDayNight(dt) {
   const flicker = 0.92 + Math.sin(performance.now() * 0.015) * 0.08 + Math.random() * 0.06;
   const nearby = [];
   let nearCampfire = false;
+  let nearFurnace = false;
 
   for (const lb of world.lightBlocks.values()) {
     if (lb.blockId === BLOCK.STREETLIGHT && (pz.powerOutageTriggered || dayFactor >= 0.75)) continue;
@@ -1890,15 +2203,34 @@ function updateDayNight(dt) {
       (lb.z + 0.5 - player.pos.z) ** 2;
     if (d2 < 34 * 34) {
       nearby.push({ lb, d2 });
-      if (lb.blockId === BLOCK.CAMPFIRE && d2 < 36 && !nearCampfire) {
+      if ((lb.blockId === BLOCK.CAMPFIRE || lb.blockId === BLOCK.FURNACE) && d2 < 36) {
         const origin = new THREE.Vector3(player.pos.x, player.pos.y + 1.0, player.pos.z);
         const direction = new THREE.Vector3(lb.x + 0.5, lb.y + 0.5, lb.z + 0.5).sub(origin);
         const distance = direction.length();
-        nearCampfire = !world.raycast(origin, direction.normalize(), distance, true);
+        const visible = !world.raycast(origin, direction.normalize(), Math.max(0.01, distance - 0.6), true);
+        if (visible) {
+          if (lb.blockId === BLOCK.CAMPFIRE) nearCampfire = true;
+          if (lb.blockId === BLOCK.FURNACE) nearFurnace = true;
+        }
       }
     }
   }
   nearby.sort((a, b) => a.d2 - b.d2);
+
+  // Detect nearby Workbench within 4 blocks
+  let nearWorkbench = false;
+  const pbx = Math.floor(player.pos.x);
+  const pby = Math.floor(player.pos.y);
+  const pbz = Math.floor(player.pos.z);
+  for (let dx = -4; dx <= 4 && !nearWorkbench; dx++) {
+    for (let dy = -1; dy <= 2 && !nearWorkbench; dy++) {
+      for (let dz = -4; dz <= 4 && !nearWorkbench; dz++) {
+        if (world.getBlock(pbx + dx, pby + dy, pbz + dz) === BLOCK.WORKBENCH) {
+          nearWorkbench = true;
+        }
+      }
+    }
+  }
 
   for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
     const pl = torchLights[i];
@@ -1908,28 +2240,31 @@ function updateDayNight(dt) {
       pl.position.set(lb.x + 0.5, lb.y + 0.85, lb.z + 0.5);
       pl.color.setHex(info.lightColor || 0xff9933);
       pl.distance = info.lightDist || 12;
-      pl.intensity = (lb.blockId === BLOCK.CAMPFIRE ? 2.6 : lb.blockId === BLOCK.STREETLIGHT ? 2.8 : 1.7) * flicker;
+      pl.intensity = (lb.blockId === BLOCK.CAMPFIRE ? 2.6 : lb.blockId === BLOCK.FURNACE ? 2.2 : lb.blockId === BLOCK.STREETLIGHT ? 2.8 : 1.7) * flicker;
     } else {
       pl.intensity = 0;
     }
   }
 
-  // Roof shelter & campfire warmth checks for weather protection!
+  // Roof shelter & campfire/furnace warmth checks for weather protection!
+  const warmSource = nearCampfire || nearFurnace;
   player.underRoof = Boolean(fleet.driver) || world.isUnderRoof(player.pos.x, player.pos.y, player.pos.z);
-  if (player.nearCampfire !== nearCampfire) {
+  if (player.nearCampfire !== nearCampfire || player.nearFurnace !== nearFurnace || player.nearWorkbench !== nearWorkbench) {
     player.nearCampfire = nearCampfire;
+    player.nearFurnace = nearFurnace;
+    player.nearWorkbench = nearWorkbench;
     if (appState === 'inventory' && activeInvTab === 'inv') renderInventoryModal();
   }
 
   const shelterTag = weather.needsShelter
-    ? (player.underRoof || (weather.warmthProtects && nearCampfire) ? ' [Укрытие ✓]' : ' [ОПАСНО!]')
+    ? (player.underRoof || (weather.warmthProtects && warmSource) ? ' [Укрытие ✓]' : ' [ОПАСНО!]')
     : '';
   el.hudWeather.textContent = `Погода: ${weather.name} ${weather.icon}${shelterTag}`;
 
-  // Campfire warmth gentle healing & panic calming
-  if (nearCampfire) player.panic = Math.max(0, player.panic - 8 * dt);
+  // Campfire / Furnace warmth gentle healing & panic calming
+  if (warmSource) player.panic = Math.max(0, player.panic - 8 * dt);
   const maxHp = pz.getMaxHp();
-  if (nearCampfire && player.hp < maxHp && player.hunger > 25 && player.thirst > 25 && !player.bleeding) {
+  if (warmSource && player.hp < maxHp && player.hunger > 25 && player.thirst > 25 && !player.bleeding) {
     player.campfireHealTimer += dt;
     if (player.campfireHealTimer >= 2.5) {
       player.campfireHealTimer = 0;
@@ -2079,10 +2414,10 @@ function tick(now) {
   const weatherExposed =
     weather.needsShelter &&
     !player.underRoof &&
-    !(weather.warmthProtects && player.nearCampfire);
+    !(weather.warmthProtects && (player.nearCampfire || player.nearFurnace));
 
   const carryWeight = inventory.getTotalWeight();
-  const maxCarry = pz.getMaxCarryWeight();
+  const maxCarry = getMaxCarry();
   const overloaded = carryWeight > maxCarry;
   const legBroken = pz.hasLegFracture();
 
@@ -2302,6 +2637,19 @@ function tick(now) {
     } else if (bInfo?.isBed) {
       el.targetInfo.textContent = '[ПКМ] Поспать на кровати (восстановит бодрость и HP)';
       el.targetInfo.classList.remove('hidden');
+    } else if (bInfo?.isShelf) {
+      const shelfKey = `${blockHit.x},${blockHit.y},${blockHit.z}`;
+      el.targetInfo.textContent = lootedShelves.has(shelfKey) ? 'Стеллаж (пусто)' : '[ПКМ] Обыскать стеллаж';
+      el.targetInfo.classList.remove('hidden');
+    } else if (bInfo?.isChest) {
+      el.targetInfo.textContent = '[ПКМ] Открыть сундук (18 слотов)';
+      el.targetInfo.classList.remove('hidden');
+    } else if (bInfo?.isFurnace) {
+      el.targetInfo.textContent = '[ПКМ] Печка (готовка / переплавка металла)';
+      el.targetInfo.classList.remove('hidden');
+    } else if (bInfo?.isWorkbench) {
+      el.targetInfo.textContent = '[ПКМ] Верстак (продвинутый крафт)';
+      el.targetInfo.classList.remove('hidden');
     } else if (blockHit.blockId === BLOCK.CRATE) {
       el.targetInfo.textContent = '[ЛКМ] Взломать ящик с припасами';
       el.targetInfo.classList.remove('hidden');
@@ -2326,7 +2674,10 @@ function tick(now) {
     el.targetInfo.classList.remove('hidden');
   } else if (driving) {
     el.targetInfo.classList.add('hidden');
-  } else if (!blockHit || !BLOCK_INFO[blockHit.blockId]?.isDoor && !BLOCK_INFO[blockHit.blockId]?.isBed && blockHit.blockId !== BLOCK.CRATE) {
+  } else if (!blockHit || (!BLOCK_INFO[blockHit.blockId]?.isDoor && !BLOCK_INFO[blockHit.blockId]?.isBed &&
+      !BLOCK_INFO[blockHit.blockId]?.isShelf && !BLOCK_INFO[blockHit.blockId]?.isChest &&
+      !BLOCK_INFO[blockHit.blockId]?.isFurnace && !BLOCK_INFO[blockHit.blockId]?.isWorkbench &&
+      blockHit.blockId !== BLOCK.CRATE)) {
     const dropHint = dropMgr.getNearestHint(player.pos, inventory, !driving);
     if (dropHint && ITEMS[dropHint.itemId]) {
       const itemName = ITEMS[dropHint.itemId].name;
@@ -2446,6 +2797,16 @@ function tick(now) {
   );
   if (player.hp <= 0) return;
 
+  wildlifeMgr.update(
+    dt,
+    player.pos,
+    player.crouching,
+    driving,
+    (dmg) => handlePlayerDamage(dmg, 'Вас забодал дикий кабан.'),
+    onAnimalKilled
+  );
+  if (player.hp <= 0) return;
+
   // Project Zomboid Sneaking XP when sneaking near zombies!
   if (player.crouching && moving && nearbyThreats > 0) {
     sneakXpTimer += dt;
@@ -2557,7 +2918,8 @@ function tick(now) {
       player.yaw,
       zombieMgr.zombies,
       baseWaypoint,
-      fleet
+      fleet,
+      wildlifeMgr.animals
     );
     if (baseWaypoint) {
       const bDist = Math.round(Math.hypot(baseWaypoint.x - player.pos.x, baseWaypoint.z - player.pos.z));
@@ -2696,7 +3058,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
 
   if (e.code === 'Escape') {
-    if (appState === 'inventory' || appState === 'paused') {
+    if (appState === 'inventory' || appState === 'chest' || appState === 'paused') {
       resumePlay();
     } else if (appState === 'settings') {
       setAppState(settingsReturnTo);
@@ -2712,6 +3074,8 @@ window.addEventListener('keydown', (e) => {
     if (appState === 'playing') {
       activeInvTab = 'inv';
       setAppState('inventory');
+    } else if (appState === 'chest') {
+      resumePlay();
     } else if (appState === 'inventory') {
       if (activeInvTab === 'inv') resumePlay();
       else setInvTab('inv');
@@ -2809,6 +3173,7 @@ window.addEventListener('keydown', (e) => {
         hornCooldown = 0.45;
         sound.carHorn();
         zombieMgr.alertNear(player.pos, 58);
+        wildlifeMgr.alertNear(player.pos, 52);
         showToast('📯 БИ-БИП! Зомби поблизости услышали сигнал!');
       }
     } else if (e.code === 'KeyZ') {
@@ -2922,8 +3287,43 @@ el.btnToMain.addEventListener('click', () => {
 });
 
 el.btnCloseInv.addEventListener('click', resumePlay);
+if (el.btnCloseChest) el.btnCloseChest.addEventListener('click', resumePlay);
+if (el.btnUnequipBag) el.btnUnequipBag.addEventListener('click', unequipPlayerBackpack);
+if (el.btnChestTakeAll) {
+  el.btnChestTakeAll.addEventListener('click', () => {
+    if (!activeChestKey) return;
+    const chest = getOrCreateChest(activeChestKey);
+    let movedAny = false;
+    for (let i = 0; i < CHEST_SIZE; i++) {
+      const s = chest[i];
+      if (!s) continue;
+      const taken = inventory.addItem(s.id, s.count, s.ammo || 0);
+      if (taken > 0) {
+        movedAny = true;
+        s.count -= taken;
+        if (s.count <= 0) chest[i] = null;
+      }
+    }
+    if (movedAny) {
+      sound.pickup();
+      updateHotbarUI();
+      updateWeaponHUD();
+      renderChestModal();
+    } else {
+      showToast('Сундук пуст или рюкзак полон.');
+    }
+  });
+}
 el.btnUseItem.addEventListener('click', () => {
-  if (useConsumable(swapSlotIdx)) renderInventoryModal();
+  const slot = inventory.slots[swapSlotIdx];
+  const item = slot ? ITEMS[slot.id] : null;
+  if (item?.type === 'backpack') {
+    equipBackpackFromSlot(swapSlotIdx);
+    swapSlotIdx = null;
+    renderInventoryModal();
+  } else if (useConsumable(swapSlotIdx)) {
+    renderInventoryModal();
+  }
 });
 el.btnDropItem.addEventListener('click', () => {
   dropItem(swapSlotIdx);

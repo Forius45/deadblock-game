@@ -75,9 +75,9 @@ export class AtmosphereSystem {
     this.weatherPoints = new THREE.Points(this.pGeo, this.pMat);
     this.scene.add(this.weatherPoints);
 
-    // Dynamic hazardous weather state ('clear' | 'acid_rain' | 'rad_storm' | 'blizzard')
+    // Dynamic weather state (calm long sunny stretches, rarer storms!)
     this.weatherId = 'clear';
-    this.weatherTimer = 65 + Math.random() * 45;
+    this.weatherTimer = 260 + Math.random() * 140;
 
     // 4. Bullet tracers
     this.tracers = [];
@@ -89,8 +89,9 @@ export class AtmosphereSystem {
 
   setWeather(id, remaining) {
     this.weatherId = Object.hasOwn(WEATHER, id) ? id : 'clear';
-    const baseDuration = this.weatherId === 'clear' ? 65 : 50;
-    this.weatherTimer = Number.isFinite(remaining) ? Math.max(0, remaining) : baseDuration + Math.random() * 45;
+    const baseDuration = this.weatherId === 'clear' ? 260 : 65;
+    const spread = this.weatherId === 'clear' ? 160 : 45;
+    this.weatherTimer = Number.isFinite(remaining) ? Math.max(0, remaining) : baseDuration + Math.random() * spread;
   }
 
   spawnTracer(startPos, endPos) {
@@ -106,16 +107,16 @@ export class AtmosphereSystem {
   }
 
   advanceWeather(dt, onWeatherChange) {
-    // Dynamic weather cycling (clear <-> acid_rain / rad_storm / blizzard!)
+    // Slower, more natural climate pacing: 4.5-7 min clear weather, ~1-1.8 min storm
     this.weatherTimer -= dt;
     if (this.weatherTimer <= 0) {
       if (this.weatherId === 'clear') {
         const hazards = ['acid_rain', 'rad_storm', 'blizzard'];
         this.weatherId = hazards[Math.floor(Math.random() * hazards.length)];
-        this.weatherTimer = 50 + Math.random() * 45;
+        this.weatherTimer = 65 + Math.random() * 45;
       } else {
         this.weatherId = 'clear';
-        this.weatherTimer = 85 + Math.random() * 75;
+        this.weatherTimer = 280 + Math.random() * 150;
       }
       onWeatherChange(this.getWeather());
     }
@@ -247,10 +248,19 @@ const MAP_COLORS = {
   [BLOCK.CAR_CABIN_Z]: '#52747c',
   [BLOCK.CAR_TRUNK_Z]: '#4a6d78',
   [BLOCK.DIRT]: '#7e583a',
-  [BLOCK.GRASS_DEAD]: '#5c8f3b',
+  [BLOCK.GRASS_DEAD]: '#549635',
+  [BLOCK.MOSSY_CONCRETE]: '#62845a',
+  [BLOCK.MOSSY_BRICK]: '#6f5c3a',
+  [BLOCK.PLASTER]: '#c2b499',
+  [BLOCK.ROOF_SHINGLES]: '#733e32',
+  [BLOCK.VINES]: '#4b8e30',
+  [BLOCK.JUNGLE_BUSH]: '#59a637',
+  [BLOCK.FURNACE]: '#d96b27',
+  [BLOCK.WORKBENCH]: '#a67440',
+  [BLOCK.CHEST]: '#b57b38',
 };
 
-export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, baseWaypoint, vehicles = null) {
+export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, baseWaypoint, vehicles = null, animals = null) {
   const radius = 28; // blocks from center
   const step = 1;
   const scale = size / (radius * 2);
@@ -297,6 +307,18 @@ export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, b
         ctx.fillStyle = car === vehicles.driver ? '#68f2ff' : '#4fb7d6';
         ctx.fillRect(-2.2, -4.2, 4.4, 8.4);
         ctx.restore();
+      }
+    }
+  }
+
+  // Wildlife (soft amber-green dots on radar!)
+  if (Array.isArray(animals)) {
+    for (const a of animals) {
+      const dx = a.group.position.x - playerPos.x;
+      const dz = a.group.position.z - playerPos.z;
+      if (Math.abs(dx) < radius && Math.abs(dz) < radius) {
+        ctx.fillStyle = a.kind === 'boar' ? '#d49a52' : '#9be870';
+        ctx.fillRect((dx + radius) * scale - 2, (dz + radius) * scale - 2, 4, 4);
       }
     }
   }

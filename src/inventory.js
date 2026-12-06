@@ -1,20 +1,89 @@
 import { ITEMS, RECIPES } from './constants.js';
 
 export const HOTBAR_SIZE = 9;
-export const INVENTORY_SIZE = 27; // 0..8 hotbar, 9..26 backpack
+export const INVENTORY_SIZE = 27; // 0..8 hotbar, 9..26 base backpack (expands with equipped backpack!)
+export const CHEST_SIZE = 18;
 
 function clampMagazine(rounds, item) {
   return Number.isInteger(rounds) ? Math.max(0, Math.min(rounds, item.magSize)) : 0;
 }
 
+function normalizeStations(stations) {
+  if (typeof stations === 'boolean') {
+    return { nearCampfire: stations, nearFurnace: false, nearWorkbench: false };
+  }
+  return {
+    nearCampfire: Boolean(stations?.nearCampfire),
+    nearFurnace: Boolean(stations?.nearFurnace),
+    nearWorkbench: Boolean(stations?.nearWorkbench),
+  };
+}
+
 export class Inventory {
   constructor() {
+    this.backpack = null; // null | 'school_bag' | 'hiking_bag' | 'military_bag'
     this.slots = new Array(INVENTORY_SIZE).fill(null);
     this.selected = 0; // 0..8
   }
 
+  getBackpackDef() {
+    return this.backpack && ITEMS[this.backpack]?.type === 'backpack' ? ITEMS[this.backpack] : null;
+  }
+
+  getSlotCount() {
+    return INVENTORY_SIZE + (this.getBackpackDef()?.extraSlots || 0);
+  }
+
+  getWeightBonus() {
+    return this.getBackpackDef()?.weightBonus || 0;
+  }
+
+  getWeightReduction() {
+    return this.getBackpackDef()?.weightReduction || 0;
+  }
+
+  resizeSlots() {
+    const target = this.getSlotCount();
+    const overflow = [];
+    while (this.slots.length < target) this.slots.push(null);
+    while (this.slots.length > target) {
+      const removed = this.slots.pop();
+      if (removed) overflow.push(removed);
+    }
+    const spilled = [];
+    for (const item of overflow) {
+      const added = this.addItem(item.id, item.count, item.ammo || 0);
+      if (added < item.count) {
+        spilled.push({ id: item.id, count: item.count - added, ammo: item.ammo || 0 });
+      }
+    }
+    return spilled;
+  }
+
+  equipBackpack(slotIndex) {
+    const slot = this.slots[slotIndex];
+    if (!slot || ITEMS[slot.id]?.type !== 'backpack') return null;
+    const nextBag = slot.id;
+    const prevBag = this.backpack;
+    this.slots[slotIndex] = prevBag ? { id: prevBag, count: 1 } : null;
+    this.backpack = nextBag;
+    const overflow = this.resizeSlots();
+    return { equipped: nextBag, swapped: prevBag, overflow };
+  }
+
+  unequipBackpack() {
+    if (!this.backpack) return null;
+    const oldBag = this.backpack;
+    this.backpack = null;
+    const overflow = this.resizeSlots();
+    const added = this.addItem(oldBag, 1);
+    if (added === 0) overflow.push({ id: oldBag, count: 1, ammo: 0 });
+    return { removed: oldBag, overflow };
+  }
+
   giveStarterKit(profession = null, isSmoker = false) {
-    this.slots.fill(null);
+    this.backpack = null;
+    this.slots = new Array(INVENTORY_SIZE).fill(null);
     this.selected = 0;
 
     // Profession items first into hotbar
@@ -54,10 +123,13 @@ export class Inventory {
   }
 
   getTotalWeight() {
+    const reduction = this.getWeightReduction();
     let w = 0;
-    for (const s of this.slots) {
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
       if (s && ITEMS[s.id]) {
-        w += (ITEMS[s.id].weight || 0.2) * s.count;
+        const mult = i >= HOTBAR_SIZE ? 1 - reduction : 1;
+        w += (ITEMS[s.id].weight || 0.2) * s.count * mult;
       }
     }
     return Math.round(w * 10) / 10;
@@ -91,7 +163,7 @@ export class Inventory {
 
     // 1. Stack onto existing slots
     if (def.stack > 1) {
-      for (let i = 0; i < INVENTORY_SIZE && remaining > 0; i++) {
+      for (let i = 0; i < this.slots.length && remaining > 0; i++) {
         const s = this.slots[i];
         if (s && s.id === itemId && s.count < def.stack) {
           const add = Math.min(remaining, def.stack - s.count);
@@ -102,7 +174,7 @@ export class Inventory {
     }
 
     // 2. Empty slots
-    for (let i = 0; i < INVENTORY_SIZE && remaining > 0; i++) {
+    for (let i = 0; i < this.slots.length && remaining > 0; i++) {
       if (!this.slots[i]) {
         const add = Math.min(remaining, def.stack);
         this.slots[i] = { id: itemId, count: add };
@@ -121,7 +193,7 @@ export class Inventory {
     if (this.countItem(itemId) < count) return false;
     let remaining = count;
     // Remove from backpack first, then hotbar
-    for (let i = INVENTORY_SIZE - 1; i >= 0 && remaining > 0; i--) {
+    for (let i = this.slots.length - 1; i >= 0 && remaining > 0; i--) {
       const s = this.slots[i];
       if (s && s.id === itemId) {
         const take = Math.min(remaining, s.count);
@@ -146,7 +218,7 @@ export class Inventory {
   }
 
   swapSlots(a, b) {
-    if (a === b || a < 0 || b < 0 || a >= INVENTORY_SIZE || b >= INVENTORY_SIZE) return;
+    if (a === b || a < 0 || b < 0 || a >= this.slots.length || b >= this.slots.length) return;
     const sa = this.slots[a];
     const sb = this.slots[b];
     if (sa && sb && sa.id === sb.id) {
@@ -163,10 +235,19 @@ export class Inventory {
     this.slots[b] = sa;
   }
 
-  craftedSlots(recipe, nearCampfire) {
-    if (recipe.needsCampfire && !nearCampfire) return null;
+  meetsStations(recipe, stations) {
+    const st = normalizeStations(stations);
+    if (recipe.needsCampfire && !(st.nearCampfire || st.nearFurnace)) return false;
+    if (recipe.needsFurnace && !st.nearFurnace) return false;
+    if (recipe.needsWorkbench && !st.nearWorkbench) return false;
+    return true;
+  }
+
+  craftedSlots(recipe, stations) {
+    if (!this.meetsStations(recipe, stations)) return null;
     if (!recipe.inputs.every((req) => this.countItem(req.id) >= req.count)) return null;
     const draft = new Inventory();
+    draft.backpack = this.backpack;
     draft.slots = this.slots.map((slot) => (slot ? { ...slot } : null));
     for (const req of recipe.inputs) {
       if (!draft.removeItem(req.id, req.count)) return null;
@@ -175,14 +256,14 @@ export class Inventory {
     return draft.addItem(id, count) === count ? draft.slots : null;
   }
 
-  canCraft(recipe, nearCampfire = false) {
-    return this.craftedSlots(recipe, nearCampfire) !== null;
+  canCraft(recipe, stations = false) {
+    return this.craftedSlots(recipe, stations) !== null;
   }
 
-  craft(recipeId, nearCampfire = false) {
+  craft(recipeId, stations = false) {
     const recipe = RECIPES.find((r) => r.id === recipeId);
     if (!recipe) return false;
-    const slots = this.craftedSlots(recipe, nearCampfire);
+    const slots = this.craftedSlots(recipe, stations);
     if (!slots) return false;
     this.slots = slots.map((slot, index) => {
       const existing = this.slots[index];
@@ -208,19 +289,22 @@ export class Inventory {
     else if (roll2 < 0.78) drops.push({ id: 'ammo_rifle', count: 10 + Math.floor(Math.random() * 15) });
     else drops.push({ id: 'metal', count: 2 + Math.floor(Math.random() * 3) });
 
-    // Bonus PZ items: nails, cigarettes, skill books, raw food, or rare shotgun/rifle
+    // Bonus PZ items: nails, cigarettes, skill books, backpacks, or rare shotgun/rifle
     const rare = Math.random();
-    if (rare < 0.11 && this.countItem('shotgun') === 0) {
+    if (rare < 0.10 && this.countItem('shotgun') === 0) {
       drops.push({ id: 'shotgun', count: 1 });
-    } else if (rare >= 0.11 && rare < 0.19 && this.countItem('rifle') === 0) {
+    } else if (rare >= 0.10 && rare < 0.18 && this.countItem('rifle') === 0) {
       drops.push({ id: 'rifle', count: 1 });
-    } else if (rare < 0.36) {
+    } else if (rare >= 0.18 && rare < 0.27) {
+      const bagRoll = Math.random();
+      drops.push({ id: bagRoll < 0.55 ? 'school_bag' : bagRoll < 0.85 ? 'hiking_bag' : 'military_bag', count: 1 });
+    } else if (rare < 0.44) {
       drops.push({ id: 'nails', count: 4 + Math.floor(Math.random() * 7) });
-    } else if (rare < 0.52) {
+    } else if (rare < 0.58) {
       drops.push({ id: 'cigarettes', count: 2 + Math.floor(Math.random() * 4) });
-    } else if (rare < 0.66) {
+    } else if (rare < 0.70) {
       drops.push({ id: 'book', count: 1 });
-    } else if (rare < 0.80) {
+    } else if (rare < 0.84) {
       drops.push({ id: Math.random() < 0.6 ? 'raw_food' : 'dirty_water', count: 1 + Math.floor(Math.random() * 2) });
     } else {
       drops.push({ id: Math.random() < 0.5 ? 'cloth' : 'planks', count: 2 + Math.floor(Math.random() * 3) });
@@ -234,21 +318,53 @@ export class Inventory {
     return drops;
   }
 
+  rollShelfLoot() {
+    const drops = [];
+    const primary = Math.random();
+    if (primary < 0.26) drops.push({ id: 'canned_food', count: 1 + (Math.random() < 0.35 ? 1 : 0) });
+    else if (primary < 0.48) drops.push({ id: 'water', count: 1 + (Math.random() < 0.3 ? 1 : 0) });
+    else if (primary < 0.64) drops.push({ id: 'bandage', count: 1 + (Math.random() < 0.3 ? 1 : 0) });
+    else if (primary < 0.76) drops.push({ id: 'antibiotics', count: 1 });
+    else if (primary < 0.88) drops.push({ id: 'pills', count: 1 });
+    else drops.push({ id: 'book', count: 1 });
+
+    const secondary = Math.random();
+    if (secondary < 0.14) {
+      const bagRoll = Math.random();
+      drops.push({ id: bagRoll < 0.55 ? 'school_bag' : bagRoll < 0.86 ? 'hiking_bag' : 'military_bag', count: 1 });
+    } else if (secondary < 0.36) {
+      drops.push({ id: 'nails', count: 4 + Math.floor(Math.random() * 6) });
+    } else if (secondary < 0.54) {
+      drops.push({ id: 'cloth', count: 2 + Math.floor(Math.random() * 3) });
+    } else if (secondary < 0.72) {
+      const ar = Math.random();
+      drops.push({ id: ar < 0.5 ? 'ammo_pistol' : ar < 0.8 ? 'ammo_rifle' : 'ammo_shotgun', count: ar < 0.8 ? 6 : 3 });
+    } else if (secondary < 0.86) {
+      drops.push({ id: 'metal', count: 1 + Math.floor(Math.random() * 2) });
+    } else {
+      drops.push({ id: 'cigarettes', count: 2 + Math.floor(Math.random() * 3) });
+    }
+    return drops;
+  }
+
   serialize() {
     return {
+      backpack: this.backpack,
       slots: this.slots,
       selected: this.selected,
     };
   }
 
   deserialize(data) {
-    this.slots = new Array(INVENTORY_SIZE).fill(null);
+    this.backpack = data?.backpack && ITEMS[data.backpack]?.type === 'backpack' ? data.backpack : null;
+    const size = this.getSlotCount();
+    this.slots = new Array(size).fill(null);
     this.selected = Number.isInteger(data?.selected) && data.selected >= 0 && data.selected < HOTBAR_SIZE
       ? data.selected
       : 0;
     const legacyMagazines = new Set();
     if (Array.isArray(data?.slots)) {
-      for (let i = 0; i < Math.min(INVENTORY_SIZE, data.slots.length); i++) {
+      for (let i = 0; i < Math.min(size, data.slots.length); i++) {
         const s = data.slots[i];
         if (!s || !Object.hasOwn(ITEMS, s.id) || !Number.isInteger(s.count) || s.count <= 0) continue;
         const def = ITEMS[s.id];

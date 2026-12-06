@@ -709,6 +709,169 @@ export function createBlockAtlas() {
     c.fillRect(0, S - 11, S, 11);
   });
 
+  // 32: Mossy Overgrown Concrete (weathered urban concrete draped in vibrant emerald moss!)
+  drawTile(ctx, 32, (c, r, S) => {
+    fillGrainTile(c, r, 0x828680, 11, 13, 3);
+    c.fillStyle = 'rgba(30,34,30,0.32)';
+    c.fillRect(0, S - 3, S, 3);
+    drawCrack(c, 16, 10, 12, r, 'rgba(26,30,26,0.65)', 2);
+    // Lush creeping moss streaks & hanging patches (The Last of Us urban jungle look)
+    for (let x = 0; x < S; x += 4) {
+      const drop = 10 + Math.floor(r() * 34);
+      c.fillStyle = r() < 0.45 ? '#3e7a2c' : '#589e38';
+      c.fillRect(x, 0, 4, drop);
+      c.fillStyle = '#73b848';
+      c.fillRect(x + 1, Math.max(0, drop - 8), 2, 6);
+    }
+    for (let i = 0; i < 36; i++) {
+      c.fillStyle = r() < 0.5 ? '#356b24' : '#65ab3f';
+      c.fillRect(Math.floor(r() * (S - 5)), Math.floor(r() * (S - 5)), 4 + Math.floor(r() * 4), 4);
+    }
+  });
+
+  // 33: Mossy Overgrown Brick (aged red urban brick covered in moss & ivy)
+  drawTile(ctx, 33, (c, r, S) => {
+    fillGrainTile(c, r, 0x8b4436, 11, 12, 2);
+    c.fillStyle = '#6c685e';
+    for (let y = 0; y < S; y += 16) {
+      c.fillRect(0, y, S, 2);
+      const off = (y / 16) % 2 === 0 ? 0 : 16;
+      for (let x = off; x < S; x += 32) c.fillRect(x, y, 2, 16);
+    }
+    for (let i = 0; i < 42; i++) {
+      c.fillStyle = r() < 0.5 ? '#3b7328' : '#5ea33a';
+      const x = Math.floor(r() * (S - 6));
+      const y = Math.floor(r() * (S - 6));
+      c.fillRect(x, y, 4 + Math.floor(r() * 5), 3 + Math.floor(r() * 4));
+    }
+  });
+
+  // 34: Warm Residential Stucco / Plaster Wall (distinct cottage & clinic facade)
+  drawTile(ctx, 34, (c, r, S) => {
+    fillGrainTile(c, r, 0xcabca3, 9, 10, 3);
+    c.fillStyle = 'rgba(120,104,84,0.22)';
+    for (let i = 0; i < 18; i++) {
+      c.fillRect(Math.floor(r() * S), Math.floor(r() * S), 6 + Math.floor(r() * 10), 2);
+    }
+    c.fillStyle = '#998b74';
+    c.fillRect(0, S - 4, S, 4);
+  });
+
+  // 35: Hanging Jungle Vines (transparent lush hanging ivy strands!)
+  drawTile(ctx, 35, (c, r, S) => {
+    c.clearRect(0, 0, S, S);
+    for (let strand = 0; strand < 7; strand++) {
+      let x = 4 + strand * 9 + Math.floor((r() - 0.5) * 4);
+      const len = 34 + Math.floor(r() * 30);
+      for (let y = 0; y < len; y += 4) {
+        x = Math.max(2, Math.min(S - 6, x + Math.floor((r() - 0.5) * 3)));
+        c.fillStyle = '#2d5c1e';
+        c.fillRect(x, y, 3, 5);
+        c.fillStyle = r() < 0.45 ? '#4c8f2f' : '#6cb83e';
+        c.fillRect(x - 3, y + 1, 8, 4);
+        if (r() < 0.5) {
+          c.fillStyle = '#89cf52';
+          c.fillRect(x - 1, y + 1, 3, 2);
+        }
+      }
+    }
+  });
+
+  // 36: Terracotta / Slate Roof Shingles (pitched residential cottage roof)
+  drawTile(ctx, 36, (c, r, S) => {
+    fillGrainTile(c, r, 0x6b3a2e, 10, 10, 2);
+    for (let row = 0; row < 4; row++) {
+      const y = row * 16;
+      c.fillStyle = '#47251d';
+      c.fillRect(0, y + 13, S, 3);
+      c.fillStyle = '#874b3b';
+      c.fillRect(0, y, S, 2);
+      const shift = (row % 2) * 8;
+      for (let x = shift; x < S; x += 16) {
+        c.fillStyle = '#522c23';
+        c.fillRect(x, y, 2, 16);
+      }
+    }
+  });
+
+  // 37: Stone & Iron Furnace Front (with glowing ember fire hearth!)
+  drawTile(ctx, 37, (c, r, S) => {
+    fillGrainTile(c, r, 0x64676a, 12, 14, 3);
+    c.fillStyle = '#3b3e42';
+    c.fillRect(0, 0, S, 6);
+    c.fillRect(0, S - 6, S, 6);
+    // Firebox opening
+    c.fillStyle = '#1b1816';
+    c.fillRect(10, 28, S - 20, 26);
+    c.fillStyle = '#d9531e';
+    c.fillRect(14, 34, S - 28, 18);
+    c.fillStyle = '#ffaa22';
+    c.fillRect(18, 38, S - 36, 12);
+    c.fillStyle = '#fff08a';
+    c.fillRect(24, 42, S - 48, 6);
+    // Iron grate bars
+    c.fillStyle = '#26292d';
+    for (let x = 16; x < S - 14; x += 8) c.fillRect(x, 28, 3, 26);
+    // Upper stove vent
+    c.fillStyle = '#25282c';
+    c.fillRect(14, 12, S - 28, 8);
+  });
+
+  // 38: Workbench Tabletop (carpentry grid & tools)
+  drawTile(ctx, 38, (c, r, S) => {
+    fillGrainTile(c, r, 0x9b6e3e, 9, 8, 2);
+    c.fillStyle = '#634321';
+    c.fillRect(0, 0, S, 4);
+    c.fillRect(0, S - 4, S, 4);
+    c.fillRect(0, 0, 4, S);
+    c.fillRect(S - 4, 0, 4, S);
+    // 3x3 crafting grid lines
+    c.fillStyle = '#52361a';
+    for (const p of [22, 42]) {
+      c.fillRect(8, p, S - 16, 2);
+      c.fillRect(p, 8, 2, S - 16);
+    }
+    // Steel wrench / saw detail
+    c.fillStyle = '#adb6c2';
+    c.fillRect(10, 10, 10, 4);
+    c.fillRect(46, 46, 10, 5);
+  });
+
+  // 39: Reinforced Wooden Storage Chest (iron straps + brass lock)
+  drawTile(ctx, 39, (c, r, S) => {
+    fillGrainTile(c, r, 0x8f5f31, 9, 8, 2);
+    c.fillStyle = '#59391b';
+    for (let y = 12; y < S; y += 12) c.fillRect(0, y, S, 2);
+    // Dark iron frame & bands
+    c.fillStyle = '#2e3236';
+    c.fillRect(0, 0, S, 5);
+    c.fillRect(0, S - 5, S, 5);
+    c.fillRect(0, 0, 5, S);
+    c.fillRect(S - 5, 0, 5, S);
+    c.fillRect(0, 22, S, 4);
+    // Brass latch
+    c.fillStyle = '#e6b840';
+    c.fillRect(26, 18, 12, 14);
+    c.fillStyle = '#755714';
+    c.fillRect(30, 24, 4, 5);
+  });
+
+  // 40: Lush Jungle Bush & Tall Grass (vibrant emerald ferns!)
+  drawTile(ctx, 40, (c, r, S) => {
+    c.clearRect(0, 0, S, S);
+    for (let i = 0; i < 42; i++) {
+      const bx = 4 + Math.floor(r() * (S - 10));
+      const bh = 16 + Math.floor(r() * 40);
+      const bw = 3 + Math.floor(r() * 4);
+      c.fillStyle = r() < 0.35 ? '#2d6320' : r() < 0.75 ? '#4c9430' : '#74bf46';
+      c.fillRect(bx, S - bh, bw, bh);
+      if (r() < 0.4) {
+        c.fillStyle = '#97db5c';
+        c.fillRect(bx, S - bh, bw, 4);
+      }
+    }
+  });
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.NearestFilter;
@@ -1296,6 +1459,24 @@ export function createItemIcons(atlasCanvas) {
     c.fillStyle = '#4c572b';
     c.fillRect(24, 8, 16, 5);
   });
+
+  // Backpacks (School, Hiking, Military)
+  const makeBagIcon = (main, dark, strap, pocket) => makeIcon((c) => {
+    c.fillStyle = strap;
+    c.fillRect(22, 8, 20, 8);
+    c.fillStyle = dark;
+    c.fillRect(14, 14, 36, 42);
+    c.fillStyle = main;
+    c.fillRect(16, 16, 32, 38);
+    c.fillStyle = pocket;
+    c.fillRect(20, 32, 24, 16);
+    c.fillStyle = '#d9b54c';
+    c.fillRect(24, 28, 4, 8);
+    c.fillRect(36, 28, 4, 8);
+  });
+  icons.school_bag = makeBagIcon('#3f6587', '#263e54', '#2c3036', '#5482ab');
+  icons.hiking_bag = makeBagIcon('#9c4c34', '#632e1e', '#3a342c', '#c26946');
+  icons.military_bag = makeBagIcon('#4a5e3f', '#2e3b27', '#262b22', '#627852');
 
   return icons;
 }
