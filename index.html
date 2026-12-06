@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>МЁРТВЫЙ БЛОК — Зомби-выживание</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <!-- 3D WebGL Canvas Container -->
+  <div id="game-container"></div>
+
+  <!-- Damage / Low HP Vignette -->
+  <div id="damage-overlay"></div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div id="hud-top-left">
+      <div class="hud-badge" id="hud-day">День 1 • 08:00</div>
+      <div class="hud-badge" id="hud-weather">Погода: Ясно ☀</div>
+      <div class="hud-badge" id="hud-coords">Координаты: X 8, Z 8</div>
+      <div class="hud-badge" id="hud-kills">Зомби убито: 0</div>
+      <div class="hud-badge" id="hud-flashlight">Фонарик [F]: ВЫКЛ</div>
+    </div>
+
+    <!-- Project Zomboid Status Moodles -->
+    <div id="pz-moodles"></div>
+
+    <div id="hud-top-right">
+      <div id="minimap-box">
+        <div class="minimap-header">
+          <span>РАДАР [M]</span>
+          <span id="hud-base-dist">База [B]: —</span>
+        </div>
+        <canvas id="minimap-canvas" width="136" height="136"></canvas>
+      </div>
+      <div id="controls-hint">
+        <div class="hint-title">УПРАВЛЕНИЕ [H — скрыть]</div>
+        <div><b>WASD</b> — ходьба • <b>Shift</b> — бег • <b>C</b> — скрытность</div>
+        <div><b>ЛКМ</b> — удар/огонь/добыча • <b>V</b> — толчок (сбивает с ног!)</div>
+        <div><b>ПКМ</b> — прицел / строить / дверь / чинить / заколотить окно</div>
+        <div><b>X</b> — крик «ЭЙ!» • <b>G</b> — собирательство • <b>Z</b> — спать</div>
+        <div><b>E</b> — крафт • <b>T</b> — здоровье тела • <b>R/F/Q/B/M</b></div>
+      </div>
+    </div>
+
+    <!-- Crosshair & Block Interaction -->
+    <div id="crosshair">
+      <div class="ch-h"></div>
+      <div class="ch-v"></div>
+    </div>
+    <div id="hitmarker" class="hidden">✕</div>
+    <div id="target-info" class="hidden"></div>
+    <div id="mine-progress" class="hidden">
+      <div id="mine-progress-fill"></div>
+    </div>
+
+    <!-- Survival Stats -->
+    <div id="hud-stats">
+      <div class="stat-row">
+        <span class="stat-label">❤ ЗДОРОВЬЕ</span>
+        <div class="stat-bar"><div id="bar-hp" class="stat-fill hp"></div></div>
+        <span id="val-hp" class="stat-val">100</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">🍖 ГОЛОД</span>
+        <div class="stat-bar"><div id="bar-hunger" class="stat-fill hunger"></div></div>
+        <span id="val-hunger" class="stat-val">100</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">💧 ЖАЖДА</span>
+        <div class="stat-bar"><div id="bar-thirst" class="stat-fill thirst"></div></div>
+        <span id="val-thirst" class="stat-val">100</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">⚡ СИЛЫ</span>
+        <div class="stat-bar"><div id="bar-stamina" class="stat-fill stamina"></div></div>
+        <span id="val-stamina" class="stat-val">100</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">😴 БОДРОСТЬ</span>
+        <div class="stat-bar"><div id="bar-fatigue" class="stat-fill fatigue"></div></div>
+        <span id="val-fatigue" class="stat-val">100</span>
+      </div>
+      <div class="stat-weight" id="val-weight">🎒 Вес: 0.0 / 28 кг</div>
+    </div>
+
+    <!-- Active Item & Ammo -->
+    <div id="hud-weapon-info">
+      <div id="held-name">Пожарный топор</div>
+      <div id="ammo-display" class="hidden">12 / 24</div>
+      <div id="reload-msg" class="hidden">ПЕРЕЗАРЯДКА...</div>
+    </div>
+
+    <!-- 9-Slot Hotbar -->
+    <div id="hotbar"></div>
+
+    <!-- Click to Resume Pointer Lock Banner -->
+    <div id="click-lock-banner" class="hidden">Нажмите ЛКМ по экрану, чтобы продолжить управление мышью</div>
+  </div>
+
+  <!-- Floating Notifications (above all menus) -->
+  <div id="toasts"></div>
+
+  <!-- MAIN MENU -->
+  <div id="menu-main" class="screen">
+    <div class="panel menu-box">
+      <div class="game-logo">МЁРТВЫЙ БЛОК</div>
+      <div class="game-subtitle">Зомби-апокалипсис • Пиксельное выживание от первого лица</div>
+      <div class="menu-buttons">
+        <button id="btn-continue" class="btn primary hidden">Продолжить</button>
+        <button id="btn-new-game" class="btn primary">Новая игра</button>
+        <button id="btn-main-settings" class="btn">Настройки</button>
+        <button id="btn-exit" class="btn danger">Выход</button>
+      </div>
+      <div class="menu-tip">
+        Совет: ищите жёлтые ящики с припасами в руинах, укрепляйте убежище баррикадами до темноты и включайте фонарик на <b>F</b>!
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS SCREEN -->
+  <div id="menu-settings" class="screen hidden">
+    <div class="panel menu-box">
+      <h2>НАСТРОЙКИ</h2>
+      <div class="setting-item">
+        <label for="opt-sensitivity">Чувствительность мыши: <span id="val-sensitivity">1.0</span></label>
+        <input id="opt-sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+      </div>
+      <div class="setting-item">
+        <label for="opt-volume">Громкость звука: <span id="val-volume">65%</span></label>
+        <input id="opt-volume" type="range" min="0" max="100" step="5" value="65" />
+      </div>
+      <div class="menu-buttons">
+        <button id="btn-settings-back" class="btn primary">Назад</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PAUSE MENU -->
+  <div id="menu-pause" class="screen hidden">
+    <div class="panel menu-box">
+      <h2>ПАУЗА</h2>
+      <div class="menu-buttons">
+        <button id="btn-resume" class="btn primary">Продолжить</button>
+        <button id="btn-save" class="btn">Сохранить игру</button>
+        <button id="btn-pause-settings" class="btn">Настройки</button>
+        <button id="btn-to-main" class="btn danger">В главное меню</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CHARACTER CREATION (PROJECT ZOMBOID PROFESSIONS & TRAITS) -->
+  <div id="menu-charcreate" class="screen hidden">
+    <div class="panel char-panel">
+      <div class="inv-header">
+        <h2>СОЗДАНИЕ ПЕРСОНАЖА (PROJECT ZOMBOID)</h2>
+        <div id="char-points" class="char-points">Очки черт: 4</div>
+      </div>
+      <div class="char-body">
+        <div>
+          <div class="section-title">1. Выберите профессию</div>
+          <div id="prof-list" class="prof-list"></div>
+        </div>
+        <div>
+          <div class="section-title">2. Черты характера (зелёные тратят очки, красные дают очки)</div>
+          <div id="trait-list" class="trait-list"></div>
+        </div>
+      </div>
+      <div class="char-footer">
+        <button id="btn-char-back" class="btn">Назад</button>
+        <button id="btn-char-start" class="btn primary">Начать выживание</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INVENTORY, CRAFTING, BODY HEALTH & SKILLS OVERLAY -->
+  <div id="menu-inventory" class="screen hidden">
+    <div class="panel inv-panel">
+      <div class="inv-header">
+        <div class="inv-tabs">
+          <button id="tab-inv" class="btn small primary">🎒 Инвентарь и Крафт</button>
+          <button id="tab-health" class="btn small">🩺 Здоровье тела [T]</button>
+          <button id="tab-skills" class="btn small">⭐ Навыки</button>
+        </div>
+        <button id="btn-close-inv" class="btn small">Закрыть [E]</button>
+      </div>
+
+      <div id="pane-inv" class="inv-body">
+        <div class="inv-left">
+          <div class="section-title">Рюкзак и быстрая панель (кликните по 2 слотам, чтобы поменять)</div>
+          <div id="inv-grid-backpack" class="inv-grid"></div>
+          <div class="section-title" style="margin-top: 10px;">Быстрая панель [1–9]</div>
+          <div id="inv-grid-hotbar" class="inv-grid"></div>
+          <div id="inv-item-desc" class="item-desc">Наведите или выберите предмет для подробностей.</div>
+        </div>
+        <div class="inv-right">
+          <div class="section-title" id="craft-title">Рецепты крафта</div>
+          <div id="craft-list" class="craft-list"></div>
+        </div>
+      </div>
+
+      <div id="pane-health" class="pz-pane hidden">
+        <div class="health-grid">
+          <div>
+            <div class="section-title">Состояние частей тела (кликните для лечения)</div>
+            <div id="body-parts-list" class="body-parts-list"></div>
+          </div>
+          <div>
+            <div class="section-title">Психическое и физическое состояние</div>
+            <div id="pz-summary-box" class="pz-summary-box"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="pane-skills" class="pz-pane hidden">
+        <div class="section-title">Уровни навыков выжившего (прокачиваются действиями и книгами!)</div>
+        <div id="skills-list" class="skills-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME OVER SCREEN -->
+  <div id="menu-gameover" class="screen hidden">
+    <div class="panel menu-box gameover-box">
+      <h2 class="gameover-title">ВЫ ПОГИБЛИ</h2>
+      <div id="gameover-reason" class="gameover-reason">Вы не пережили зомби-апокалипсис.</div>
+      <div class="stats-summary">
+        <div>Прожито дней: <b id="go-days">1</b></div>
+        <div>Убито зомби: <b id="go-kills">0</b></div>
+        <div>Добыто блоков: <b id="go-blocks">0</b></div>
+      </div>
+      <div class="menu-buttons">
+        <button id="btn-restart" class="btn primary">Начать заново</button>
+        <button id="btn-go-main" class="btn">В главное меню</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EXIT SCREEN -->
+  <div id="menu-exit" class="screen hidden">
+    <div class="panel menu-box">
+      <h2>ДО ВСТРЕЧИ, ВЫЖИВШИЙ</h2>
+      <p style="color:#c8c0b4; margin-bottom:18px;">Вы можете закрыть вкладку браузера или вернуться в главное меню.</p>
+      <div class="menu-buttons">
+        <button id="btn-exit-back" class="btn primary">Вернуться в меню</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
