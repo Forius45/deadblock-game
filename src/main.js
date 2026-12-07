@@ -42,6 +42,10 @@ import {
 import { CHEST_SIZE, HOTBAR_SIZE, INVENTORY_SIZE, Inventory } from './inventory.js';
 import { FURNACE_RECIPES, FurnaceManager, canFurnaceFitOutput, findFurnaceRecipe, getFuelBurnTime } from './stations.js';
 import { geometryFromModel, urbanModels } from './model-geometry.js';
+import {
+  daylightAtSunHeight, drainFlashlight, FLASHLIGHT_LOW_PERCENT, FLASHLIGHT_RUNTIME_SECONDS,
+  replaceFlashlightBattery, savedFlashlightCharge,
+} from './flashlight.js';
 import { sound } from './audio.js';
 import {
   hasSaveGame,
@@ -260,6 +264,11 @@ scene.add(moonMesh);
 
 // Player Flashlight & Dynamic Gun Muzzle Flash Light
 const flashlight = new THREE.SpotLight(0xfff5dc, 0, 28, Math.PI / 4.8, 0.42, 1.3);
+flashlight.shadow.mapSize.set(512, 512);
+flashlight.shadow.camera.near = 0.16;
+flashlight.shadow.camera.far = 36;
+flashlight.shadow.bias = -0.0006;
+flashlight.shadow.normalBias = 0.018;
 flashlight.position.set(0.15, -0.1, 0);
 const flashTarget = new THREE.Object3D();
 flashTarget.position.set(0, 0, -10);
@@ -400,6 +409,7 @@ const playerDefaults = {
   moodleTimer: 0,
   shoveCooldown: 0,
   flashlightOn: false,
+  flashlightCharge: FLASHLIGHT_RUNTIME_SECONDS,
   stepDist: 0,
   bobPhase: 0,
   bobWeight: 0,
@@ -997,6 +1007,7 @@ function openVehicleStorage(car, compartment) {
     if (compartment === 'glove') {
       if (roll % 3 === 0) slots[1] = { id: 'revolver', count: 1, ammo: 0 };
       slots[4] = { id: 'ammo_pistol', count: 4 + roll % 5 };
+      if (roll % 2 === 0) slots[2] = { id: 'battery', count: 1 };
     } else {
       slots[3] = { id: roll % 3 ? 'fuel_can' : 'metal', count: 1 };
       slots[11] = { id: 'jerky', count: 2 };
@@ -1173,6 +1184,19 @@ function setAppState(nextState) {
     party = null;
     partyStatus.classList.add('hidden');
     avatar.visible = false;
+    scene.background.setHex(0x79a8ff);
+    scene.fog.color.copy(scene.background);
+    scene.fog.density = 0.014;
+    hemiLight.color.setHex(0xd9d2c2);
+    hemiLight.intensity = 0.72;
+    sunLight.color.setHex(0xffe6bd);
+    sunLight.intensity = 1.15;
+    sunLight.castShadow = true;
+    sunMesh.visible = true;
+    moonMesh.visible = false;
+    flashlight.intensity = 0;
+    flashlight.castShadow = false;
+    muzzleLight.intensity = 0;
     el.hud.classList.add('hidden');
     el.menuMain.classList.remove('hidden');
     const saved = hasSaveGame();
@@ -1472,7 +1496,8 @@ function continueSavedGame() {
   player.bleeding = pz.hasBleedingWound();
   player.infected = pz.hasInfectedWound();
   player.crouching = Boolean(saved.crouching);
-  player.flashlightOn = Boolean(saved.flashlightOn);
+  player.flashlightCharge = savedFlashlightCharge(saved.flashlightCharge);
+  player.flashlightOn = Boolean(saved.flashlightOn) && player.flashlightCharge > 0;
   const loadedFace = Number.isInteger(saved.face) && saved.face >= 0 && saved.face < FACE_PRESETS.length ? saved.face : 0;
   setPlayerFace(loadedFace);
   player.cameraMode = [0, 1, 2].includes(saved.cameraMode) ? saved.cameraMode : (saved.thirdPerson ? 1 : 0);
@@ -1536,6 +1561,7 @@ function performSave(silent = false) {
       panic: player.panic,
       crouching: player.crouching,
       flashlightOn: player.flashlightOn,
+      flashlightCharge: player.flashlightCharge,
     },
     weatherId: atmosphere.weatherId,
     weatherRemaining: atmosphere.weatherTimer,
@@ -1614,7 +1640,27 @@ function updateWeaponHUD() {
     el.ammoDisplay.classList.add('hidden');
   }
   el.reloadMsg.classList.toggle('hidden', !player.reloading);
-  el.hudFlashlight.textContent = `Фонарик [F]: ${player.flashlightOn ? 'ВКЛ' : 'ВЫКЛ'}`;
+  updateFlashlightHUD();
+}
+
+function updateFlashlightHUD() {
+  const percent = Math.ceil(player.flashlightCharge * 100 / FLASHLIGHT_RUNTIME_SECONDS);
+  const key = fleet.driver ? 'Shift+F' : 'F';
+  const state = player.flashlightOn ? 'ВКЛ' : 'ВЫКЛ';
+  const label = `Фонарик [${key}]: ${state} · ${percent}%`;
+  if (el.hudFlashlight.textContent === label) return;
+  el.hudFlashlight.textContent = label;
+  el.hudFlashlight.classList.toggle('low-charge', percent <= FLASHLIGHT_LOW_PERCENT);
+}
+
+function toggleFlashlight() {
+  if (player.flashlightCharge <= 0) {
+    showToast('Фонарик разряжен. Используйте батарейку из рюкзака.');
+    return;
+  }
+  player.flashlightOn = !player.flashlightOn;
+  sound.flashlight();
+  updateFlashlightHUD();
 }
 
 function renderItemDetails(hoveredIndex = null) {
@@ -1635,7 +1681,8 @@ function renderItemDetails(hoveredIndex = null) {
   if (item.type === 'backpack') {
     el.btnUseItem.textContent = 'Надеть';
   } else if (item.type === 'consumable') {
-    el.btnUseItem.textContent = item.givesSkillXp ? 'Прочитать'
+    el.btnUseItem.textContent = item.id === 'battery' ? 'Зарядить фонарик'
+      : item.givesSkillXp ? 'Прочитать'
       : item.thirst ? 'Выпить'
       : item.hunger ? 'Съесть'
       : 'Применить';
@@ -2521,6 +2568,17 @@ function useConsumable(index) {
   const slot = inventory.slots[index];
   const item = slot ? ITEMS[slot.id] : null;
   if (item?.type !== 'consumable') return false;
+  if (item.id === 'battery') {
+    if (!replaceFlashlightBattery(player, inventory, index)) {
+      showToast('Фонарик уже полностью заряжен.');
+      return false;
+    }
+    sound.flashlight();
+    updateHotbarUI();
+    updateFlashlightHUD();
+    showToast('Батарейка заменена. Заряд фонарика 100%.');
+    return true;
+  }
   if (item.vehicleRepair) {
     const car = fleet.driver || fleet.nearest(player.pos, 3.4);
     if (!car || Math.abs(car.speed) > 0.7 || car.condition >= 100) {
@@ -2725,6 +2783,7 @@ const _skyCol = new THREE.Color();
 const _sunCol = new THREE.Color();
 const _sunDayCol = new THREE.Color(0xfff8ea);
 const _sunSetCol = new THREE.Color(0xff9b52);
+const _darkSky = new THREE.Color(0x010204);
 const _stationOrigin = new THREE.Vector3();
 const _stationDir = new THREE.Vector3();
 let _lastHudDay = '';
@@ -2732,6 +2791,8 @@ let _lastHudWeather = '';
 let _lastHudCoords = '';
 
 function updateDayNight(dt) {
+  if (drainFlashlight(player, dt)) showToast('Фонарик разрядился. Используйте батарейку из рюкзака.');
+  updateFlashlightHUD();
   if (!party) atmosphere.advanceWeather(dt, (weather) => {
     showToast(weather.warn || 'Погода прояснилась.');
   });
@@ -2750,6 +2811,7 @@ function updateDayNight(dt) {
   const sunY = Math.sin(angle);
   const sunX = Math.cos(angle);
   const isNight = sunY < -0.05;
+  const daylight = daylightAtSunHeight(sunY);
 
   if (worldStats.timeOfDay > 0.72 && !worldStats.announcedNight) {
     worldStats.announcedNight = true;
@@ -2758,6 +2820,8 @@ function updateDayNight(dt) {
 
   // Position celestial bodies relative to player
   const skyDist = 72;
+  sunMesh.visible = daylight > 0;
+  moonMesh.visible = daylight > 0;
   sunMesh.position.set(
     player.pos.x + sunX * skyDist,
     player.pos.y + sunY * skyDist,
@@ -2796,7 +2860,7 @@ function updateDayNight(dt) {
   _dayCol.setHex(dayHex);
 
   _skyCol.copy(_nightCol).lerp(_dayCol, dayFactor);
-  _skyCol.lerp(_sunsetCol, sunsetFactor * (isHazardous ? 0.22 : 0.65));
+  _skyCol.lerp(_sunsetCol, sunsetFactor * (isHazardous ? 0.22 : 0.65)).lerp(_darkSky, 1 - daylight);
 
   scene.background.copy(_skyCol);
   scene.fog.color.copy(_skyCol);
@@ -2820,15 +2884,19 @@ function updateDayNight(dt) {
     0xcce0ff
   );
   const ambientLight = pz.powerOutageTriggered ? 0.16 + dayFactor * 0.76 : 0.24 + dayFactor * 0.68;
-  hemiLight.intensity = ambientLight * weatherDim;
-  sunLight.intensity = (0.10 + dayFactor * 1.18) * weatherDim;
-  sunLight.castShadow = dayFactor > 0.08 && !isHazardous;
-  flashlight.intensity = player.flashlightOn ? 3.5 : 0;
-  muzzleLight.intensity = player.muzzleFlash > 0 ? 5.5 : 0;
-  viewModel.setLighting(dayFactor, isNight, player.flashlightOn);
+  hemiLight.intensity = ambientLight * weatherDim * daylight;
+  sunLight.intensity = (0.10 + dayFactor * 1.18) * weatherDim * daylight;
+  sunLight.castShadow = daylight > 0.1 && dayFactor > 0.08 && !isHazardous;
+  flashlight.intensity = player.flashlightOn ? THREE.MathUtils.lerp(35, 3.5, daylight) : 0;
+  flashlight.distance = THREE.MathUtils.lerp(34, 28, daylight);
+  flashlight.decay = THREE.MathUtils.lerp(1.05, 1.3, daylight);
+  flashlight.castShadow = player.flashlightOn && daylight <= 0.1;
+  muzzleLight.intensity = player.muzzleFlash > 0 ? 5.5 * daylight : 0;
+  for (const beam of fleet.beams) beam.intensity = 4.6 * daylight;
+  viewModel.setLighting(dayFactor, daylight, player.flashlightOn);
 
   // Update clouds, night stars, hazardous weather particles & bullet tracers
-  atmosphere.update(dt, player.pos, dayFactor, sunsetFactor);
+  atmosphere.update(dt, player.pos, dayFactor, sunsetFactor, daylight);
 
   // Format clock HH:MM (dirty-checked to avoid DOM thrash at 144–360Hz)
   const totalMins = Math.floor(worldStats.timeOfDay * 24 * 60);
@@ -2904,14 +2972,14 @@ function updateDayNight(dt) {
 
   for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
     const pl = torchLights[i];
-    furnaceFlames[i].visible = nearby[i]?.lb.blockId === BLOCK.FURNACE;
+    furnaceFlames[i].visible = daylight > 0 && nearby[i]?.lb.blockId === BLOCK.FURNACE;
     if (i < nearby.length) {
       const { lb } = nearby[i];
       const info = BLOCK_INFO[lb.blockId];
       pl.position.set(lb.x + 0.5, lb.y + 0.85, lb.z + 0.5);
       pl.color.setHex(info.lightColor || 0xff9933);
       pl.distance = info.lightDist || 12;
-      pl.intensity = (lb.blockId === BLOCK.CAMPFIRE ? 2.6 : lb.blockId === BLOCK.FURNACE ? 2.2 : lb.blockId === BLOCK.STREETLIGHT ? 2.8 : 1.7) * flicker;
+      pl.intensity = (lb.blockId === BLOCK.CAMPFIRE ? 2.6 : lb.blockId === BLOCK.FURNACE ? 2.2 : lb.blockId === BLOCK.STREETLIGHT ? 2.8 : 1.7) * flicker * daylight;
     } else {
       pl.intensity = 0;
     }
@@ -3901,6 +3969,8 @@ window.addEventListener('keydown', (e) => {
         sound.engine(null);
         showToast(car.fuel <= 0 ? 'Бак пуст!' : car.condition <= 0 ? 'Машина разбита!' : 'Двигатель заглушён (тихий режим).');
       }
+    } else if (e.code === 'KeyF' && e.shiftKey) {
+      toggleFlashlight();
     } else if (e.code === 'KeyF') {
       const on = fleet.toggleHeadlights(car);
       sound.flashlight();
@@ -3956,9 +4026,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyM') {
     el.minimapBox.classList.toggle('hidden');
   } else if (e.code === 'KeyF') {
-    player.flashlightOn = !player.flashlightOn;
-    sound.flashlight();
-    updateWeaponHUD();
+    toggleFlashlight();
   } else if (e.code === 'KeyH') {
     el.controlsHint.classList.toggle('hidden');
   } else if (e.code.startsWith('Digit')) {

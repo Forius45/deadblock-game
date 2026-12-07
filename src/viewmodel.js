@@ -59,10 +59,11 @@ export class ViewModel3D {
     this.camera.updateProjectionMatrix();
   }
 
-  setLighting(dayFactor, isNight, flashlightOn) {
-    const base = isNight ? (flashlightOn ? 0.62 : 0.34) : 0.55 + dayFactor * 0.55;
-    this.hemi.intensity = base;
-    this.dirLight.intensity = isNight ? (flashlightOn ? 0.75 : 0.25) : 0.65 + dayFactor * 0.65;
+  setLighting(dayFactor, daylight, flashlightOn) {
+    const bounce = flashlightOn ? 1 - daylight : 0;
+    this.hemi.intensity = (0.55 + dayFactor * 0.55) * daylight + bounce * 0.32;
+    this.dirLight.intensity = (0.65 + dayFactor * 0.65) * daylight + bounce * 0.35;
+    this.root.visible = daylight > 0.02 || flashlightOn;
   }
 
   addBox(parent, w, h, d, x, y, z, colorOrMat, rx = 0, ry = 0, rz = 0) {
@@ -177,6 +178,13 @@ export class ViewModel3D {
       box(0.18, 0.13, 0.06, 0, -0.05, 0.08, c);
       box(0.25, 0.06, 0.14, 0, 0.12, 0.01, 0x2d312e);
       for (const x of [-0.07, 0.07]) box(0.03, 0.22, 0.04, x, 0.02, -0.08, 0x2d312e);
+    } else if (item.id === 'battery') {
+      this.addCylinder(group, 0.045, 0.21, 0, 0x323837);
+      this.addCylinder(group, 0.046, 0.12, -0.003, 0x71964d);
+      this.addCylinder(group, 0.045, 0.016, 0.104, 0x8e9b97);
+      this.addCylinder(group, 0.025, 0.024, 0.122, 0xc3cbc4);
+      box(0.031, 0.008, 0.008, 0, -0.003, 0.044, 0xe0eaba);
+      box(0.008, 0.031, 0.008, 0, -0.003, 0.044, 0xe0eaba);
     } else if (item.id === 'fuel_can') {
       box(.18,.20,.095,0,-.01,0,0xa44331);
       box(.10,.032,.036,-.01,.111,0,0xb9563a);

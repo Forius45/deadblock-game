@@ -118,6 +118,7 @@ export class Inventory {
     this.addItem('pills', 2);
     this.addItem('book', 1);
     this.addItem('bed', 1);
+    this.addItem('battery', 1);
     if (isSmoker) this.addItem('cigarettes', 8);
     else this.addItem('cigarettes', 3);
     this.slots.find((slot) => slot?.id === 'pistol').ammo = ITEMS.pistol.magSize;
@@ -325,6 +326,8 @@ export class Inventory {
       drops.push({ id: Math.random() < 0.5 ? 'cloth' : 'planks', count: 2 + Math.floor(Math.random() * 3) });
     }
 
+    if (Math.random() < 0.42) drops.push({ id: 'battery', count: 1 });
+
     if (autoAdd) {
       for (const d of drops) {
         this.addItem(d.id, d.count);
@@ -365,6 +368,7 @@ export class Inventory {
     else if (find < .22) drops.push({ id: 'machete', count: 1 });
     else if (find < .38) drops.push({ id: 'coffee', count: 1 });
     else if (find < .52) drops.push({ id: 'jerky', count: 2 });
+    if (random() < 0.30) drops.push({ id: 'battery', count: 1 });
     return drops;
   }
 

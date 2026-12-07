@@ -119,7 +119,7 @@ export class AtmosphereSystem {
     onWeatherChange(this.getWeather());
   }
 
-  update(dt, playerPos, dayFactor, sunsetFactor) {
+  update(dt, playerPos, dayFactor, sunsetFactor, daylight = 1) {
     const wId = this.weatherId;
     const isHazardous = wId !== 'clear';
 
@@ -131,7 +131,8 @@ export class AtmosphereSystem {
       0xffffff;
     this._cloudDay.setHex(cloudDayHex);
     this.cloudMat.color.copy(this._cloudNight).lerp(this._cloudDay, dayFactor)
-      .lerp(this._cloudSunset, sunsetFactor * (isHazardous ? 0.18 : 0.45));
+      .lerp(this._cloudSunset, sunsetFactor * (isHazardous ? 0.18 : 0.45))
+      .multiplyScalar(daylight);
 
     const cloudWind = wId === 'blizzard' ? 3.2 : wId === 'rad_storm' ? 2.4 : 1.0;
     for (const c of this.clouds) {
@@ -143,7 +144,7 @@ export class AtmosphereSystem {
     // Stars follow player sky dome and fade in at night during clear skies
     this.stars.position.set(playerPos.x, playerPos.y, playerPos.z);
     const starVis = isHazardous ? 0 : Math.max(0, 1 - dayFactor * 2.2);
-    this.starMat.opacity = starVis * (0.75 + Math.sin(performance.now() * 0.003) * 0.2);
+    this.starMat.opacity = starVis * daylight * (0.75 + Math.sin(performance.now() * 0.003) * 0.2);
 
     // Weather-specific particle visuals!
     const arr = this.pGeo.attributes.position.array;
@@ -176,6 +177,8 @@ export class AtmosphereSystem {
       this.pMat.size = 0.10;
       this.pMat.opacity = 0.35;
     }
+
+    this.pMat.opacity *= daylight;
 
     const t = performance.now() * 0.001;
     for (let i = 0; i < this.particleCount; i++) {

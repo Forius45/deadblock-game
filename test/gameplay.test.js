@@ -11,6 +11,8 @@ import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND, PROCEDURAL_CITY_VERSION
 import { findZombieRoute } from '../src/zombie-navigation.js';
 import { FurnaceManager } from '../src/stations.js';
 import { loadSettings, parseSaveGame } from '../src/save.js';
+import { daylightAtSunHeight, drainFlashlight, FLASHLIGHT_RUNTIME_SECONDS, replaceFlashlightBattery,
+  savedFlashlightCharge } from '../src/flashlight.js';
 import { movePlayerVertical } from '../src/player-body.js';
 import { WildlifeManager } from '../src/wildlife.js';
 import { RoomService } from '../src/room-service.js';
@@ -561,4 +563,45 @@ test('workbench recipes and 60Hz-unlimited FPS settings defaults are configured'
   assert.equal(inv.craft('craft_repair_kit', { nearWorkbench: true }), true);
   assert.equal(inv.countItem('repair_kit'), 1);
   assert.ok(RECIPES.every(r => typeof r.category === 'string' && r.category.length > 0));
+});
+
+test('darkness fades in around sunset and leaves daylight unchanged', () => {
+  assert.equal(daylightAtSunHeight(1), 1);
+  assert.equal(daylightAtSunHeight(0.35), 1);
+  assert.ok(daylightAtSunHeight(0.08) > daylightAtSunHeight(0));
+  assert.equal(daylightAtSunHeight(-0.1), 0);
+  assert.equal(daylightAtSunHeight(-1), 0);
+});
+
+test('a flashlight uses charge only while on, switches off at zero, and reads older saves', () => {
+  const player = { flashlightCharge: 0.3, flashlightOn: false };
+  assert.equal(drainFlashlight(player, 1), false);
+  assert.equal(player.flashlightCharge, 0.3);
+
+  player.flashlightOn = true;
+  assert.equal(drainFlashlight(player, 0.1), false);
+  assert.equal(drainFlashlight(player, 0.1), false);
+  assert.equal(drainFlashlight(player, 0.1), true);
+  assert.equal(player.flashlightCharge, 0);
+  assert.equal(player.flashlightOn, false);
+  assert.equal(savedFlashlightCharge(undefined), FLASHLIGHT_RUNTIME_SECONDS);
+  assert.equal(savedFlashlightCharge(0), 0);
+  assert.equal(savedFlashlightCharge(13.5), 13.5);
+});
+
+test('batteries can be looted and replace the charge without spending a spare at full charge', () => {
+  const inventory = new Inventory();
+  inventory.giveStarterKit();
+  assert.equal(inventory.countItem('battery'), 1);
+  assert.ok(inventory.rollShelfLoot(() => 0.2).some(({ id }) => id === 'battery'));
+  const index = inventory.slots.findIndex(slot => slot?.id === 'battery');
+  const player = { flashlightCharge: 20, flashlightOn: false };
+  assert.equal(replaceFlashlightBattery(player, inventory, 0), false);
+  assert.equal(replaceFlashlightBattery(player, inventory, index), true);
+  assert.equal(player.flashlightCharge, FLASHLIGHT_RUNTIME_SECONDS);
+  assert.equal(player.flashlightOn, false);
+  assert.equal(inventory.countItem('battery'), 0);
+  inventory.addItem('battery', 1);
+  assert.equal(replaceFlashlightBattery(player, inventory, inventory.slots.findIndex(slot => slot?.id === 'battery')), false);
+  assert.equal(inventory.countItem('battery'), 1);
 });

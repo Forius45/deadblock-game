@@ -1853,6 +1853,26 @@ export function createItemIcons(atlasCanvas) {
     c.fillRect(25, 37, 14, 4);
   });
 
+  icons.battery = makeIcon((c) => {
+    c.fillStyle = '#242a29';
+    c.fillRect(19, 16, 26, 40);
+    c.fillStyle = '#8d9f9e';
+    c.fillRect(26, 9, 12, 8);
+    c.fillStyle = '#c9d0cb';
+    c.fillRect(26, 9, 8, 3);
+    c.fillStyle = '#677975';
+    c.fillRect(19, 16, 26, 5);
+    c.fillStyle = '#517640';
+    c.fillRect(20, 23, 24, 21);
+    c.fillStyle = '#a4bf73';
+    c.fillRect(21, 23, 5, 21);
+    c.fillStyle = '#d4e5ac';
+    c.fillRect(29, 32, 11, 3);
+    c.fillRect(33, 28, 3, 11);
+    c.fillStyle = '#687977';
+    c.fillRect(19, 52, 26, 4);
+  });
+
   // Fuel Jerrycan (64x64 HD red steel can with embossed X & yellow nozzle!)
   icons.fuel_can = makeIcon((c) => {
     // Top handle & yellow spout

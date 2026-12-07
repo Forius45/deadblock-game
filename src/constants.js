@@ -425,6 +425,10 @@ export const ITEMS = {
     id: 'coffee', name: 'Термос кофе', type: 'consumable', fatigue: 22, thirst: 12,
     weight: .5, stack: 4, desc: 'Возвращает бодрость в долгом походе.',
   },
+  battery: {
+    id: 'battery', name: 'Батарейка', type: 'consumable',
+    weight: 0.06, stack: 12, desc: 'Одна батарейка полностью заряжает фонарик.',
+  },
   fuel_can: {
     id: 'fuel_can', name: 'Канистра бензина', type: 'consumable', fuel: 35,
     weight: 3, stack: 4, desc: 'Выберите канистру и нажмите ПКМ рядом с припаркованной машиной.',
