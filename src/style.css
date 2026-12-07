@@ -1515,6 +1515,18 @@ html, body {
     repeating-conic-gradient(from -22.5deg, #96a297 0deg 0.6deg, var(--vehicle-ring) 0.6deg 45deg);
   box-shadow: 0 0 0 5px #17212099, 0 20px 70px #0007;
   color: var(--vehicle-ink);
+  cursor: pointer;
+}
+
+.vehicle-wheel.has-hover::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(from var(--wheel-sector-start, -22.5deg), rgba(233, 189, 115, 0.22) 0deg 45deg, transparent 45deg 360deg);
+  -webkit-mask: radial-gradient(circle, transparent 0 29%, #000 29.5%);
+  mask: radial-gradient(circle, transparent 0 29%, #000 29.5%);
 }
 
 .vehicle-choice {
@@ -1524,8 +1536,8 @@ html, body {
   transform: translate(-50%, -50%);
   display: grid;
   place-content: center;
-  width: 23%;
-  min-height: 12%;
+  width: 24%;
+  min-height: 13%;
   padding: .3em .45em;
   border: 1px solid transparent;
   background: none;
@@ -1535,9 +1547,10 @@ html, body {
   text-align: center;
   line-height: 1.15;
   cursor: pointer;
+  z-index: 1;
 }
 
-.vehicle-choice:hover, .vehicle-choice:focus-visible {
+.vehicle-choice:hover, .vehicle-choice.is-hovered, .vehicle-choice:focus-visible {
   border-color: var(--vehicle-active);
   background: #222c26;
   color: var(--vehicle-active);
@@ -1548,15 +1561,26 @@ html, body {
 
 .vehicle-wheel-center {
   position: absolute;
-  inset: 36% 34%;
+  inset: 34% 31%;
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 7px;
+  gap: 6px;
   color: #aab8af;
   font-size: clamp(10px, 2.2vmin, 13px);
   text-align: center;
+  cursor: default;
+  z-index: 2;
 }
+
+.vehicle-center-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+
+.vehicle-center-actions:empty { display: none; }
 
 .vehicle-cancel {
   padding: .32em .45em;

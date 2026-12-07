@@ -402,18 +402,22 @@
     </div>
   </div>
 
-  <!-- CHEST STORAGE MODAL -->
+  <!-- VEHICLE RADIAL MENU -->
   <div id="menu-vehicle" class="screen vehicle-screen hidden">
-    <div class="vehicle-wheel" role="dialog" aria-modal="true" aria-label="Действия с машиной">
+    <div id="vehicle-wheel" class="vehicle-wheel" role="dialog" aria-modal="true" aria-label="Действия с машиной">
       <div id="vehicle-actions"></div>
       <div class="vehicle-wheel-center">
         <span id="vehicle-condition"></span>
-        <button id="btn-vehicle-repair" class="btn small hidden" type="button">Починить</button>
+        <div class="vehicle-center-actions">
+          <button id="btn-vehicle-repair" class="btn small hidden" type="button">Починить</button>
+          <button id="btn-vehicle-refuel" class="btn small hidden" type="button">Заправить</button>
+        </div>
         <button id="btn-close-vehicle" class="vehicle-cancel" type="button">Закрыть <kbd>Esc</kbd></button>
       </div>
     </div>
   </div>
 
+  <!-- CHEST STORAGE MODAL -->
   <div id="menu-chest" class="screen hidden">
     <div class="panel inv-panel chest-panel">
       <div class="inv-header">

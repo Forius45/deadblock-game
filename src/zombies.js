@@ -5,6 +5,27 @@ import { BLOCK, BLOCK_INFO } from './constants.js';
 import { createZombieTextures } from './textures.js';
 import { sound } from './audio.js';
 
+export function rollZombieLoot(variant = 'walker', random = Math.random, allowRifle = true) {
+  if (variant === 'brute') {
+    return [
+      { id: 'metal', count: 2, dx: 0, dz: 0 },
+      { id: 'ammo_rifle', count: 12, dx: 0.2, dz: 0 },
+      { id: allowRifle && random() < 0.35 ? 'rifle' : 'bandage', count: 1, dx: -0.2, dz: 0 },
+    ];
+  }
+  const r = random();
+  if (r < 0.30) return [{ id: 'cloth', count: 1, dx: 0, dz: 0 }];
+  if (r < 0.60) {
+    const ar = random();
+    const ammo = ar < 0.5 ? 'ammo_pistol' : ar < 0.78 ? 'ammo_rifle' : 'ammo_shotgun';
+    const count = ammo === 'ammo_rifle' ? 6 : ammo === 'ammo_pistol' ? 4 : 2;
+    return [{ id: ammo, count, dx: 0, dz: 0 }];
+  }
+  if (r < 0.78) return [{ id: 'metal', count: 1, dx: 0, dz: 0 }];
+  if (r < 0.92) return [{ id: 'bandage', count: 1, dx: 0, dz: 0 }];
+  return [{ id: 'battery', count: 1, dx: 0, dz: 0 }];
+}
+
 export class ParticleSystem {
   constructor(scene) {
     this.scene = scene;
@@ -204,7 +225,7 @@ export class ZombieManager {
       side: THREE.DoubleSide,
     });
     const hpFill = new THREE.Mesh(this.hpFillGeo, hpFillMat);
-    hpFill.position.z = 0.005;
+    hpFill.position.z = 0.01;
     hpBarGroup.add(hpBg);
     hpBarGroup.add(hpFill);
     group.add(hpBarGroup);
@@ -392,9 +413,45 @@ export class ZombieManager {
     return best;
   }
 
+  updateHpBar(zombie, hp = zombie.hp) {
+    zombie.hp = hp;
+    const maxHp = zombie.maxHp || 100;
+    const visible = hp > 0 && hp < maxHp;
+    zombie.hpBarGroup.visible = visible;
+    if (visible) {
+      const ratio = Math.max(0.02, Math.min(1, hp / maxHp));
+      zombie.hpFill.scale.x = ratio;
+      zombie.hpFill.position.x = -(1 - ratio) * 0.36;
+    }
+  }
+
+  orientHpBar(zombie, viewerPos) {
+    if (!zombie.hpBarGroup.visible || !viewerPos) return;
+    const pos = zombie.group.position;
+    zombie.hpBarGroup.rotation.y = Math.atan2(viewerPos.x - pos.x, viewerPos.z - pos.z) - zombie.group.rotation.y;
+  }
+
+  updateHitFlash(zombie, dt) {
+    if (zombie.hitFlash > 0) {
+      zombie.hitFlash = Math.max(0, zombie.hitFlash - dt);
+      const c = zombie.hitFlash > 0 ? 0xff4444 : 0xffffff;
+      zombie.mats.skinMat.color.setHex(c);
+      zombie.mats.faceMat.color.setHex(c);
+      zombie.mats.bodyMat.color.setHex(c);
+    }
+  }
+
   damageZombie(zombie, amount, hitPoint, knockDir, onKill) {
     if (zombie.roomId && this.networkDamage) {
       this.networkDamage(zombie, amount);
+      zombie.hitFlash = 0.16;
+      this.updateHpBar(zombie, Math.max(1, zombie.hp - amount));
+      this.particles.burst(
+        hitPoint || zombie.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)),
+        0x9c1414,
+        10,
+        3.5
+      );
       sound.zombieHit();
       return false;
     }
@@ -403,12 +460,7 @@ export class ZombieManager {
     zombie.hp -= finalAmt;
     zombie.hitFlash = 0.16;
     // Update floating 3D HP bar
-    if (zombie.hp > 0) {
-      zombie.hpBarGroup.visible = true;
-      const ratio = Math.max(0.02, zombie.hp / zombie.maxHp);
-      zombie.hpFill.scale.x = ratio;
-      zombie.hpFill.position.x = -(1 - ratio) * 0.36;
-    }
+    this.updateHpBar(zombie, zombie.hp);
     if (knockDir) {
       const kb = zombie.isBrute ? 1.6 : 4.5;
       zombie.vel.x += knockDir.x * kb;
@@ -529,13 +581,7 @@ export class ZombieManager {
       if (z.alertTimer > 0) z.alertTimer -= dt;
 
       // Hit flash red tint
-      if (z.hitFlash > 0) {
-        z.hitFlash -= dt;
-        const c = z.hitFlash > 0 ? 0xff4444 : 0xffffff;
-        z.mats.skinMat.color.setHex(c);
-        z.mats.faceMat.color.setHex(c);
-        z.mats.bodyMat.color.setHex(c);
-      }
+      this.updateHitFlash(z, dt);
 
       // Groans when nearby
       z.groanTimer -= dt;

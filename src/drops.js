@@ -26,6 +26,7 @@ export class DropManager {
 
     // Cached materials per itemId so drops never leak GPU memory
     this.matCache = new Map();
+    this.onRoomDropPickup = null;
   }
 
   getMaterialForItem(itemId) {
@@ -86,14 +87,14 @@ export class DropManager {
     return mat;
   }
 
-  spawn(itemId, count, x, y, z, { notify = false, throwDirection = null, ammo = 0 } = {}) {
+  spawn(itemId, count, x, y, z, { notify = false, throwDirection = null, ammo = 0, roomDropId = null } = {}) {
     if (!ITEMS[itemId] || count <= 0) return;
 
     // Merge into an existing nearby drop of the same item (just like Minecraft!)
     const maxStack = ITEMS[itemId].stack || 64;
-    if (maxStack > 1 && !throwDirection) {
+    if (maxStack > 1 && !throwDirection && !roomDropId) {
       for (const d of this.drops) {
-        if (d.itemId === itemId && !d.waitForDistance && d.count + count <= maxStack) {
+        if (d.itemId === itemId && !d.waitForDistance && !d.roomDropId && d.count + count <= maxStack) {
           const distSq = (d.pos.x - x) ** 2 + (d.pos.y - y) ** 2 + (d.pos.z - z) ** 2;
           if (distSq < 1.6 * 1.6) {
             d.count += count;
@@ -110,7 +111,16 @@ export class DropManager {
     const vel = throwDirection
       ? new THREE.Vector3(throwDirection.x * 5.2, Math.max(1.6, throwDirection.y * 3.8 + 2.0), throwDirection.z * 5.2)
       : new THREE.Vector3(Math.cos(angle) * speed, 2.9 + Math.random() * 1.1, Math.sin(angle) * speed);
-    this.addDrop({ itemId, count, pos: new THREE.Vector3(x, y, z), vel, notify, ammo, waitForDistance: Boolean(throwDirection) });
+    this.addDrop({
+      itemId,
+      count,
+      pos: new THREE.Vector3(x, y, z),
+      vel,
+      notify,
+      ammo,
+      waitForDistance: Boolean(throwDirection),
+      roomDropId,
+    });
   }
 
   rescueFromSolid(pos) {
@@ -175,7 +185,7 @@ export class DropManager {
     return false;
   }
 
-  addDrop({ itemId, count, pos, vel, age = 0, life = DROP_LIFETIME, notify = false, ammo = 0, waitForDistance = false }) {
+  addDrop({ itemId, count, pos, vel, age = 0, life = DROP_LIFETIME, notify = false, ammo = 0, waitForDistance = false, roomDropId = null }) {
     if (this.drops.length >= MAX_DROPS) {
       const oldest = this.drops.shift();
       this.scene.remove(oldest.mesh);
@@ -202,10 +212,23 @@ export class DropManager {
       life,
       ammo,
       waitForDistance,
+      roomDropId,
       bobSeed: Math.random() * Math.PI * 2,
       onGround: false,
       notify,
     });
+  }
+
+  findRoomDrop(roomDropId) {
+    return this.drops.find((d) => d.roomDropId === roomDropId) || null;
+  }
+
+  removeRoomDrop(roomDropId) {
+    const idx = this.drops.findIndex((d) => d.roomDropId === roomDropId);
+    if (idx === -1) return false;
+    this.scene.remove(this.drops[idx].mesh);
+    this.drops.splice(idx, 1);
+    return true;
   }
 
   getNearestHint(playerPos, inventory, allowPickup = true) {
@@ -266,6 +289,7 @@ export class DropManager {
           const picked = inventory.addItem(d.itemId, d.count, d.ammo);
           if (picked > 0) {
             d.count -= picked;
+            if (d.roomDropId) this.onRoomDropPickup?.(d.roomDropId, picked);
             sound.pickup();
             onPickedUp?.(d.itemId, picked, d.notify);
           }

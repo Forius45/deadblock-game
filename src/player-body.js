@@ -37,7 +37,14 @@ export function walkAxis(world, player, axis, delta, blockedByCar) {
     const x = player.pos.x + (axis === 'x' ? stepDelta : 0);
     const z = player.pos.z + (axis === 'z' ? stepDelta : 0);
     const y = player.pos.y;
-    if (blockedByCar(x, y, z)) return;
+    const hitCar = blockedByCar(x, y, z);
+    if (hitCar) {
+      const currentCar = blockedByCar(player.pos.x, y, player.pos.z);
+      if (currentCar !== hitCar || !hitCar || typeof hitCar !== 'object' ||
+          (x - hitCar.x) ** 2 + (z - hitCar.z) ** 2 <= (player.pos.x - hitCar.x) ** 2 + (player.pos.z - hitCar.z) ** 2) {
+        return;
+      }
+    }
     const top = obstacleTop(world, x, y, z);
     if (top === -Infinity) {
       player.pos[axis] += stepDelta;
@@ -226,6 +233,8 @@ export function createAvatar() {
   heldProp.visible = false;
   arms[1].add(heldProp);
   const propGeos = new Map();
+  let hasHeldItem = false;
+  let isSeated = false;
 
   // Dynamic 3rd-person equipped backpack on the survivor's back!
   const bagMesh = new Mesh(undefined, avatarMaterial);
@@ -255,9 +264,11 @@ export function createAvatar() {
 
   group.setHeldItem = (item) => {
     if (!item) {
+      hasHeldItem = false;
       heldProp.visible = false;
       return;
     }
+    hasHeldItem = true;
     const kind = item.type === 'gun' ? item.id : item.type === 'melee' ? 'melee' : 'block';
     if (!propGeos.has(kind)) {
       if (kind === 'pistol') {
@@ -282,7 +293,7 @@ export function createAvatar() {
       }
     }
     heldProp.geometry = propGeos.get(kind);
-    heldProp.visible = true;
+    heldProp.visible = !isSeated;
   };
 
   group.setFace = (index) => {
@@ -379,12 +390,13 @@ export function createAvatar() {
   };
 
   group.pose = (phase, seated, swing) => {
+    isSeated = Boolean(seated);
     for (let i = 0; i < 2; i++) {
       const stride = Math.sin(phase) * (i ? 0.62 : -0.62);
-      legs[i].rotation.x = seated ? 1.4 : stride;
-      arms[i].rotation.x = seated ? 0.85 : -stride + (i ? swing * 0.9 : 0);
+      legs[i].rotation.x = isSeated ? 1.4 : stride;
+      arms[i].rotation.x = isSeated ? 0.85 : -stride + (i ? swing * 0.9 : 0);
     }
-    heldProp.visible = heldProp.visible && !seated;
+    heldProp.visible = hasHeldItem && !isSeated;
   };
   group.setFace(0);
   group.visible = false;

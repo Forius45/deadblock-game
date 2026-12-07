@@ -29,6 +29,7 @@ const PANEL_SPECS = {
 };
 const ALL_PANELS = 63;
 const PANEL_ENTRIES = Object.entries(PANEL_SPECS);
+const LIVE_RANGE = 56;
 let wheelGeometry;
 let steeringWheelGeometry;
 
@@ -241,6 +242,7 @@ export class VehicleFleet {
     this.moved = new Map();
     this.driver = null;
     this.region = '';
+    this.onVehicleChange = null;
 
     // Shared real headlight beams attached to the driven car when headlights are ON
     this.beamGroup = new THREE.Group();
@@ -265,34 +267,43 @@ export class VehicleFleet {
     this.moved.clear();
     this.driver = null;
     this.region = '';
+    this.onVehicleChange = null;
     this.beamGroup.visible = false;
+  }
+
+  spawnLive(data) {
+    const defaults = defaultCarStats(data.id);
+    const car = {
+      ...defaults,
+      ...data,
+      speed: data.speed || 0,
+      steerAngle: data.steerAngle || 0,
+      braking: Boolean(data.braking),
+      reversing: Boolean(data.reversing),
+      engineOn: Boolean(data.engineOn),
+      remoteDriverId: data.remoteDriverId || null,
+      netTarget: null,
+      lastCrashImpact: 0,
+      mesh: makeCarMesh(data),
+    };
+    this.live.set(car.id, car);
+    this.scene.add(car.mesh);
+    this.draw(car);
+    this.drawPanels(car, 1);
+    return car;
   }
 
   sync(position, force = false) {
     const key = [Math.floor(position.x / 8), Math.floor(position.z / 8), this.world.chunkData.size].join(',');
     if (!force && this.region === key) return;
     this.region = key;
-    const near = (car) => Math.hypot(car.x - position.x, car.z - position.z) <= 52;
+    const near = (car, range = LIVE_RANGE) => Math.hypot(car.x - position.x, car.z - position.z) <= range;
     const add = (data) => {
       if (this.live.has(data.id) || !near(data)) return;
-      const defaults = defaultCarStats(data.id);
-      const car = {
-        ...defaults,
-        ...data,
-        speed: 0,
-        steerAngle: 0,
-        braking: false,
-        reversing: false,
-        lastCrashImpact: 0,
-        mesh: makeCarMesh(data),
-      };
-      this.live.set(car.id, car);
-      this.scene.add(car.mesh);
-      this.draw(car);
-      this.drawPanels(car, 1);
+      this.spawnLive(data);
     };
     for (const car of this.live.values())
-      if (car !== this.driver && !near(car)) {
+      if (car !== this.driver && !near(car, car.remoteDriverId ? LIVE_RANGE + 8 : LIVE_RANGE)) {
         this.scene.remove(car.mesh);
         this.live.delete(car.id);
       }
@@ -333,7 +344,7 @@ export class VehicleFleet {
     this.updateLights(car);
   }
 
-  remember(car) {
+  remember(car, notify = true) {
     const { id, x, y, z, yaw, fuel, condition, headlights, panels } = car;
     this.moved.set(id, {
       id,
@@ -344,8 +355,155 @@ export class VehicleFleet {
       fuel: Math.round(fuel * 10) / 10,
       condition: Math.round(condition),
       headlights: Boolean(headlights),
-      panels,
+      panels: (panels || 0) & ALL_PANELS,
     });
+    if (notify) this.onVehicleChange?.(car);
+  }
+
+  snapshot(car, driving = car === this.driver) {
+    return {
+      id: car.id,
+      x: Math.round(car.x * 1000) / 1000,
+      y: Math.round(car.y * 1000) / 1000,
+      z: Math.round(car.z * 1000) / 1000,
+      yaw: Math.round(car.yaw * 1000) / 1000,
+      speed: Math.round((car.speed || 0) * 100) / 100,
+      steerAngle: Math.round((car.steerAngle || 0) * 100) / 100,
+      headlights: Boolean(car.headlights),
+      braking: Boolean(car.braking),
+      reversing: Boolean(car.reversing),
+      engineOn: Boolean(car.engineOn),
+      panels: (car.panels || 0) & ALL_PANELS,
+      fuel: Math.round(car.fuel * 10) / 10,
+      condition: Math.round(car.condition),
+      driving: Boolean(driving),
+    };
+  }
+
+  applyNetworkVehicles(states, localPlayerId, playerPos, skipIds = null) {
+    if (!Array.isArray(states)) return null;
+    let revoked = null;
+    const seen = new Set();
+    for (const v of states) {
+      if (!v || typeof v.id !== 'string' || ![v.x, v.y, v.z, v.yaw].every(Number.isFinite)) continue;
+      seen.add(v.id);
+      const remoteDriverId = v.driverId && v.driverId !== localPlayerId ? v.driverId : null;
+      if (this.driver && this.driver.id === v.id) {
+        if (remoteDriverId) {
+          revoked = this.driver;
+          this.driver = null;
+          this.beamGroup.visible = false;
+        } else {
+          continue;
+        }
+      } else if (skipIds?.has(v.id) && !remoteDriverId) {
+        continue;
+      }
+
+      const clean = {
+        id: v.id,
+        x: v.x,
+        y: v.y,
+        z: v.z,
+        yaw: v.yaw,
+        fuel: Number.isFinite(v.fuel) ? THREE.MathUtils.clamp(v.fuel, 0, 100) : defaultCarStats(v.id).fuel,
+        condition: Number.isFinite(v.condition) ? THREE.MathUtils.clamp(v.condition, 0, 100) : defaultCarStats(v.id).condition,
+        headlights: Boolean(v.headlights),
+        panels: Number.isInteger(v.panels) ? v.panels & ALL_PANELS : 0,
+      };
+      this.moved.set(v.id, clean);
+      this.world.claimedParking?.add(v.id);
+
+      const dist = playerPos ? Math.hypot(v.x - playerPos.x, v.z - playerPos.z) : 0;
+      const range = remoteDriverId ? LIVE_RANGE + 8 : LIVE_RANGE;
+      if (dist <= range) {
+        let car = this.live.get(v.id);
+        const created = !car;
+        if (created) {
+          car = this.spawnLive({
+            ...clean,
+            speed: v.speed || 0,
+            steerAngle: v.steerAngle || 0,
+            braking: Boolean(v.braking),
+            reversing: Boolean(v.reversing),
+            engineOn: Boolean(v.engineOn),
+            remoteDriverId,
+          });
+        }
+        car.fuel = clean.fuel;
+        car.condition = clean.condition;
+        car.headlights = clean.headlights;
+        car.panels = clean.panels;
+        car.braking = Boolean(v.braking);
+        car.reversing = Boolean(v.reversing);
+        car.engineOn = Boolean(v.engineOn);
+        car.speed = Number.isFinite(v.speed) ? v.speed : 0;
+        car.remoteDriverId = remoteDriverId;
+        car.netTarget = {
+          x: v.x,
+          y: v.y,
+          z: v.z,
+          yaw: v.yaw,
+          speed: car.speed,
+          steerAngle: Number.isFinite(v.steerAngle) ? v.steerAngle : 0,
+        };
+        if (created || Math.hypot(car.x - v.x, car.z - v.z) > 12) {
+          car.x = v.x;
+          car.y = v.y;
+          car.z = v.z;
+          car.yaw = v.yaw;
+          car.steerAngle = car.netTarget.steerAngle;
+          this.draw(car);
+          this.drawPanels(car, 1);
+        } else {
+          this.updateLights(car);
+        }
+      } else if (dist > LIVE_RANGE + 12) {
+        const car = this.live.get(v.id);
+        if (car && car !== this.driver) {
+          this.scene.remove(car.mesh);
+          this.live.delete(v.id);
+        }
+      }
+    }
+    for (const car of this.live.values()) {
+      if (car !== this.driver && car.remoteDriverId && !seen.has(car.id)) {
+        car.remoteDriverId = null;
+        car.netTarget = null;
+      }
+    }
+    return revoked;
+  }
+
+  updateRemote(dt) {
+    const alpha = 1 - Math.exp(-dt * 14);
+    for (const car of this.live.values()) {
+      if (car === this.driver || !car.netTarget) continue;
+      const t = car.netTarget;
+      const oldX = car.x;
+      const oldZ = car.z;
+      car.x += (t.x - car.x) * alpha;
+      car.y += (t.y - car.y) * alpha;
+      car.z += (t.z - car.z) * alpha;
+      car.yaw += Math.atan2(Math.sin(t.yaw - car.yaw), Math.cos(t.yaw - car.yaw)) * alpha;
+      car.steerAngle += (t.steerAngle - car.steerAngle) * alpha;
+      const moved = Math.hypot(car.x - oldX, car.z - oldZ);
+      const forwardSign = Math.sign((-Math.sin(car.yaw)) * (car.x - oldX) + (-Math.cos(car.yaw)) * (car.z - oldZ)) || Math.sign(t.speed || 0);
+      if (moved > 0.0005) {
+        const wheels = car.mesh.userData?.wheelMeshes || [];
+        for (const wheel of wheels) wheel.rotation.x -= (moved * forwardSign) / 0.34;
+      }
+      this.draw(car);
+      if (!car.remoteDriverId && Math.hypot(t.x - car.x, t.z - car.z) < 0.005 && Math.abs(Math.sin(t.yaw - car.yaw)) < 0.005) {
+        car.x = t.x;
+        car.y = t.y;
+        car.z = t.z;
+        car.yaw = t.yaw;
+        car.steerAngle = t.steerAngle;
+        car.netTarget = null;
+        this.draw(car);
+      }
+    }
   }
 
   restore(data, position) {
@@ -471,13 +629,16 @@ export class VehicleFleet {
     if (!car) return false;
     if (car.engineOn) {
       car.engineOn = false;
+      this.remember(car);
       return false;
     }
     if (car.fuel <= 0 || car.condition <= 0) {
       car.engineOn = false;
+      this.remember(car);
       return false;
     }
     car.engineOn = true;
+    this.remember(car);
     return true;
   }
 
@@ -583,8 +744,7 @@ export class VehicleFleet {
     return car.yaw - before;
   }
 
-  exitPoint(blocked) {
-    const car = this.driver;
+  exitPoint(blocked, car = this.driver) {
     if (!car || Math.abs(car.speed) > 0.7) return null;
     for (const [side, along] of [
       [-1.42, 0],

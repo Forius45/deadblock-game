@@ -27,7 +27,7 @@ import {
 import { VoxelWorld } from './world.js';
 import { CITY_BASE, CITY_GROUND, REAL_CITY_VERSION, VILLAGE, cityVersionFromSave } from './city.js';
 import { REAL_CITY_BASE } from './real-city.js';
-import { ParticleSystem, ZombieManager } from './zombies.js';
+import { ParticleSystem, ZombieManager, rollZombieLoot } from './zombies.js';
 import { WildlifeManager } from './wildlife.js';
 import { DropManager } from './drops.js';
 import { AtmosphereSystem, renderMinimap } from './atmosphere.js';
@@ -111,9 +111,11 @@ const el = {
   menuInventory: document.getElementById('menu-inventory'),
   menuChest: document.getElementById('menu-chest'),
   menuVehicle: document.getElementById('menu-vehicle'),
+  vehicleWheel: document.getElementById('vehicle-wheel'),
   vehicleActions: document.getElementById('vehicle-actions'),
   vehicleCondition: document.getElementById('vehicle-condition'),
   btnVehicleRepair: document.getElementById('btn-vehicle-repair'),
+  btnVehicleRefuel: document.getElementById('btn-vehicle-refuel'),
   btnCloseVehicle: document.getElementById('btn-close-vehicle'),
   menuFurnace: document.getElementById('menu-furnace'),
   menuWorkbench: document.getElementById('menu-workbench'),
@@ -916,6 +918,10 @@ const VEHICLE_ACTIONS = [
 
 function enterVehicle(car) {
   if (fleet.driver || Math.abs(car.speed) > 0.65) return false;
+  if (car.remoteDriverId) {
+    showToast('За рулём уже сидит другой игрок.');
+    return false;
+  }
   fleet.driver = car;
   car.panels = 0;
   world.claimedParking.add(car.id);
@@ -958,6 +964,7 @@ function exitVehicle() {
   car.reversing = false;
   fleet.driver = null;
   fleet.updateLights(car);
+  fleet.remember(car);
   sound.engine(null);
   updateFlashlightHUD();
   showToast('Вы вышли из машины.');
@@ -965,9 +972,28 @@ function exitVehicle() {
 }
 
 function repairVehicle(car) {
+  const held = inventory.getSelectedItem();
+  if (held?.vehicleRepair || (!held?.canRepair && inventory.countItem('repair_kit') > 0)) {
+    const kitIdx = held?.vehicleRepair
+      ? inventory.selected
+      : inventory.slots.findIndex((s) => s && ITEMS[s.id]?.vehicleRepair);
+    if (kitIdx >= 0) {
+      const kitItem = ITEMS[inventory.slots[kitIdx].id];
+      fleet.repair(car, kitItem.vehicleRepair);
+      inventory.consumeSlot(kitIdx);
+      gainSkillXp('carpentry', 26);
+      player.swingT = 0.8;
+      sound.craft();
+      particles.burst(new THREE.Vector3(car.x, car.y + 1.0, car.z), 0x8ef294, 14, 3.0);
+      updateHotbarUI();
+      updateWeaponHUD();
+      showToast(`🔧 Машина отремонтирована ремкомплектом: кузов ${Math.round(car.condition)}%`);
+      return true;
+    }
+  }
   if (inventory.countItem('metal') < 1) {
-    showToast('Для ремонта нужен 1 металлолом.');
-    return;
+    showToast('Для ремонта нужен 1 металлолом или ремкомплект.');
+    return false;
   }
   inventory.removeItem('metal', 1);
   fleet.repair(car, 25);
@@ -977,12 +1003,91 @@ function repairVehicle(car) {
   particles.burst(new THREE.Vector3(car.x, car.y + 1, car.z), 0xe6b84c, 10, 2.5);
   updateHotbarUI();
   showToast(`Состояние машины после ремонта ${Math.round(car.condition)}%`);
+  return true;
+}
+
+function refuelVehicle(car) {
+  if (!car || Math.abs(car.speed) > 0.65) {
+    showToast('Сначала остановите машину.');
+    return false;
+  }
+  if (car.fuel >= 100) {
+    showToast('Бак уже полон.');
+    return false;
+  }
+  const held = inventory.getSelectedItem();
+  const fuelIdx = held?.fuel
+    ? inventory.selected
+    : inventory.slots.findIndex((s) => s && ITEMS[s.id]?.fuel);
+  if (fuelIdx < 0) {
+    showToast('Нужна канистра бензина.');
+    return false;
+  }
+  const fuelItem = ITEMS[inventory.slots[fuelIdx].id];
+  car.fuel = Math.min(100, car.fuel + fuelItem.fuel);
+  inventory.consumeSlot(fuelIdx);
+  fleet.remember(car);
+  world.claimedParking.add(car.id);
+  sound.consume();
+  updateHotbarUI();
+  updateWeaponHUD();
+  showToast('Бак заправлен до ' + Math.round(car.fuel) + '%.');
+  return true;
+}
+
+function canRepairFromMenu(car) {
+  if (!car || car.condition >= 100) return false;
+  const held = inventory.getSelectedItem();
+  if (held?.vehicleRepair) return true;
+  if (!fleet.panelOpen(car, 'hood')) return false;
+  return Boolean(held?.canRepair || inventory.countItem('repair_kit') > 0);
+}
+
+function updateVehicleWheelStatus(car) {
+  if (!car) return;
+  el.vehicleCondition.textContent = `Бак ${Math.round(car.fuel)}% · Кузов ${Math.round(car.condition)}%`;
+  el.btnVehicleRepair.classList.toggle('hidden', !canRepairFromMenu(car));
+  if (el.btnVehicleRefuel) {
+    el.btnVehicleRefuel.classList.toggle('hidden', car.fuel >= 100 || inventory.countItem('fuel_can') <= 0);
+  }
+}
+
+function clearVehicleWheelHover() {
+  if (!el.vehicleWheel) return;
+  el.vehicleWheel.classList.remove('has-hover');
+  for (const btn of el.vehicleActions.querySelectorAll('.vehicle-choice.is-hovered')) {
+    btn.classList.remove('is-hovered');
+  }
+}
+
+function setVehicleWheelHover(index) {
+  if (!el.vehicleWheel) return;
+  const buttons = el.vehicleActions.querySelectorAll('.vehicle-choice');
+  if (index < 0 || index >= buttons.length) {
+    clearVehicleWheelHover();
+    return;
+  }
+  el.vehicleWheel.style.setProperty('--wheel-sector-start', `${index * 45 - 22.5}deg`);
+  el.vehicleWheel.classList.add('has-hover');
+  buttons.forEach((btn, i) => btn.classList.toggle('is-hovered', i === index));
+}
+
+function vehicleSectorAtPoint(clientX, clientY) {
+  if (!el.vehicleWheel) return -1;
+  const rect = el.vehicleWheel.getBoundingClientRect();
+  const radius = rect.width * 0.5;
+  if (radius <= 0) return -1;
+  const dx = clientX - (rect.left + radius);
+  const dy = clientY - (rect.top + radius);
+  const ratio = Math.hypot(dx, dy) / radius;
+  if (ratio <= 0.415 || ratio > 1.02) return -1;
+  const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360 + 22.5) % 360;
+  return Math.floor(deg / 45) % 8;
 }
 
 function renderVehicleActions(car, focusAction = null) {
-  el.vehicleCondition.textContent = `Бак ${Math.round(car.fuel)}% · Кузов ${Math.round(car.condition)}%`;
-  el.btnVehicleRepair.classList.toggle('hidden',
-    !fleet.panelOpen(car, 'hood') || !inventory.getSelectedItem()?.canRepair || car.condition >= 100);
+  updateVehicleWheelStatus(car);
+  clearVehicleWheelHover();
   el.vehicleActions.replaceChildren();
   const seatAction = fleet.driver === car ? ['exit', 'Выйти'] : ['seat', 'Сесть'];
   const actions = [seatAction, ...VEHICLE_ACTIONS];
@@ -991,6 +1096,7 @@ function renderVehicleActions(car, focusAction = null) {
     button.type = 'button';
     button.className = 'vehicle-choice';
     button.dataset.vehicleAction = action;
+    button.dataset.sectorIndex = String(index);
     const angle = index * Math.PI / 4;
     button.style.setProperty('--wheel-x', `${50 + Math.sin(angle) * 35}%`);
     button.style.setProperty('--wheel-y', `${50 - Math.cos(angle) * 38}%`);
@@ -999,8 +1105,14 @@ function renderVehicleActions(car, focusAction = null) {
     if (toggle) button.setAttribute('aria-pressed', String(isOpen));
     button.textContent = label;
     button.setAttribute('aria-label', toggle ? `${isOpen ? 'Закрыть' : 'Открыть'} ${label.toLowerCase()}` : label);
+    button.onfocus = () => setVehicleWheelHover(index);
     button.onclick = () => {
       if (selectedVehicle !== car || fleet.live.get(car.id) !== car) { resumePlay(); return; }
+      if (car.remoteDriverId) {
+        showToast('Машиной управляет другой игрок.');
+        resumePlay();
+        return;
+      }
       if (action === 'seat') {
         if (enterVehicle(car)) resumePlay();
       } else if (action === 'exit') {
@@ -1020,6 +1132,10 @@ function renderVehicleActions(car, focusAction = null) {
 }
 
 function openVehicleMenu(car) {
+  if (car.remoteDriverId) {
+    showToast('Машиной управляет другой игрок.');
+    return;
+  }
   if (car !== fleet.driver && Math.abs(car.speed) > 0.65) {
     showToast('Сначала остановите машину.');
     return;
@@ -1030,6 +1146,7 @@ function openVehicleMenu(car) {
 }
 
 function openVehicleStorage(car, compartment) {
+  if (car.remoteDriverId) { showToast('Машиной управляет другой игрок.'); return; }
   if (Math.abs(car.speed) > 0.65) { showToast('Сначала остановите машину.'); return; }
   fleet.setPanel(car, 'trunk', compartment === 'trunk');
   const title = compartment === 'glove' ? 'Бардачок' : 'Багажник';
@@ -1272,6 +1389,7 @@ function setAppState(nextState) {
     setInvTab(activeInvTab);
     exitPointerLockSafe();
   } else if (nextState === 'vehicle') {
+    el.hud.classList.remove('hidden');
     el.menuVehicle.classList.remove('hidden');
     exitPointerLockSafe();
     el.btnCloseVehicle.focus({ preventScroll: true });
@@ -1311,6 +1429,16 @@ function setAppState(nextState) {
     el.menuSettings.classList.remove('hidden');
     exitPointerLockSafe();
   } else if (nextState === 'gameover') {
+    if (fleet.driver) {
+      const car = fleet.driver;
+      car.speed = 0;
+      car.engineOn = false;
+      car.braking = false;
+      car.reversing = false;
+      fleet.driver = null;
+      fleet.updateLights(car);
+      fleet.remember(car);
+    }
     el.hud.classList.add('hidden');
     el.goDays.textContent = String(worldStats.day);
     el.goKills.textContent = String(worldStats.kills);
@@ -1441,6 +1569,21 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
     partyStatus.textContent = 'Комната ' + (room.displayCode || room.code);
     if (embeddedHost) embeddedHost.lobby = false;
     party = new RoomClient(scene, world, zombieMgr, room, {
+      fleet,
+      dropManager: dropMgr,
+      particles,
+      onBruteKilled: () => showToast('Громила повержен! Выпали ценные припасы.'),
+      vehicleRevoked: (car) => {
+        sound.engine(null);
+        updateFlashlightHUD();
+        if (car) {
+          const exit = fleet.exitPoint((x, y, z) =>
+            playerCollides(x, y, z) || zombieMgr.occupiesBlock(Math.floor(x), Math.floor(y), Math.floor(z)), car);
+          if (exit) player.pos.copy(exit);
+          else player.pos.set(car.x - 1.5, car.y + 0.01, car.z);
+        }
+        showToast('За руль уже сел другой игрок.');
+      },
       status: message => { partyStatus.textContent = message; },
       update: result => {
         const clock = result.clock;
@@ -1474,6 +1617,7 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
         netStatus.textContent = 'Связь с комнатой прервалась. Попробуйте войти снова.';
       },
     });
+    fleet.sync(player.pos, true);
   }
   resumePlay();
   showToast('День 1: проверьте лагерь в сквере по метке на карте. Ищите ящики с припасами в зданиях.');
@@ -2074,31 +2218,14 @@ function onZombieKilled(zombie) {
   worldStats.kills++;
   el.hudKills.textContent = `Зомби убито: ${worldStats.kills}`;
   const p = zombie.group.position;
-  // Brute drops guaranteed rich loot!
-  if (zombie.isBrute) {
-    dropMgr.spawn('metal', 2, p.x, p.y + 0.8, p.z, { notify: true });
-    dropMgr.spawn('ammo_rifle', 12, p.x + 0.2, p.y + 0.8, p.z, { notify: true });
-    if (Math.random() < 0.35 && inventory.countItem('rifle') === 0) {
-      dropMgr.spawn('rifle', 1, p.x - 0.2, p.y + 0.9, p.z, { notify: true });
-    } else {
-      dropMgr.spawn('bandage', 1, p.x - 0.2, p.y + 0.8, p.z, { notify: true });
-    }
-    showToast('Громила повержен! Выпали ценные припасы.');
-    return;
+  const variant = zombie.variant || (zombie.isBrute ? 'brute' : zombie.isRunner ? 'runner' : 'walker');
+  const drops = rollZombieLoot(variant, Math.random, inventory.countItem('rifle') === 0);
+  const yOffset = variant === 'brute' ? 0.8 : 0.7;
+  for (const item of drops) {
+    dropMgr.spawn(item.id, item.count, p.x + (item.dx || 0), p.y + yOffset, p.z + (item.dz || 0), { notify: true });
   }
-  // Drop physical spinning 3D loot like in Minecraft!
-  const r = Math.random();
-  if (r < 0.30) {
-    dropMgr.spawn('cloth', 1, p.x, p.y + 0.7, p.z, { notify: true });
-  } else if (r < 0.58) {
-    const ar = Math.random();
-    const ammo = ar < 0.5 ? 'ammo_pistol' : ar < 0.78 ? 'ammo_rifle' : 'ammo_shotgun';
-    const amt = ammo === 'ammo_rifle' ? 6 : ammo === 'ammo_pistol' ? 4 : 2;
-    dropMgr.spawn(ammo, amt, p.x, p.y + 0.7, p.z, { notify: true });
-  } else if (r < 0.74) {
-    dropMgr.spawn('metal', 1, p.x, p.y + 0.7, p.z, { notify: true });
-  } else if (r < 0.84) {
-    dropMgr.spawn('bandage', 1, p.x, p.y + 0.7, p.z, { notify: true });
+  if (variant === 'brute') {
+    showToast('Громила повержен! Выпали ценные припасы.');
   }
 }
 
@@ -2728,6 +2855,7 @@ function useConsumable(index) {
 function handlePlayerDamage(amount, reason = 'Вас растерзали зомби.', fromZombie = false) {
   const isLiveSession =
     appState === 'playing' ||
+    appState === 'vehicle' ||
     appState === 'inventory' ||
     appState === 'chest' ||
     appState === 'furnace' ||
@@ -3066,9 +3194,22 @@ let currentFps = 60;
 let smoothedFrameMs = 16.6;
 
 function roomPlayerState(moving) {
-  return { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, face: player.face, crouch: player.crouching,
-    moving, driving: Boolean(fleet.driver), alive: player.hp > 0, held: inventory.getSelectedItem()?.id,
-    backpack: inventory.backpack };
+  const car = fleet.driver;
+  return {
+    x: car ? car.x - 0.36 * Math.cos(car.yaw) : player.pos.x,
+    y: car ? car.y + 0.02 : player.pos.y,
+    z: car ? car.z + 0.36 * Math.sin(car.yaw) : player.pos.z,
+    yaw: car ? car.yaw : player.yaw,
+    face: player.face,
+    crouch: player.crouching,
+    moving,
+    driving: Boolean(car),
+    vehicleId: car?.id || null,
+    alive: player.hp > 0,
+    held: inventory.getSelectedItem()?.id,
+    backpack: inventory.backpack,
+    viewPos: { x: renderCamera.position.x, z: renderCamera.position.z },
+  };
 }
 
 function updateFpsBadge(now, frameDt) {
@@ -3138,6 +3279,17 @@ function tick(now) {
   if (hornCooldown > 0) hornCooldown = Math.max(0, hornCooldown - dt);
   fleet.sync(player.pos);
   fleet.updatePanels(dt);
+  if (appState === 'vehicle' && selectedVehicle) {
+    const gone = fleet.live.get(selectedVehicle.id) !== selectedVehicle;
+    const tooFar = selectedVehicle !== fleet.driver &&
+      Math.hypot(selectedVehicle.x - player.pos.x, selectedVehicle.z - player.pos.z) > 6.5;
+    if (gone || tooFar || selectedVehicle.remoteDriverId) {
+      if (selectedVehicle.remoteDriverId) showToast('Машиной управляет другой игрок.');
+      resumePlay();
+    } else {
+      updateVehicleWheelStatus(selectedVehicle);
+    }
+  }
   const driving = fleet.driver;
   const inControl = controlsActive && !driving;
   if (driving) {
@@ -4415,14 +4567,48 @@ el.btnCloseInv.addEventListener('click', resumePlay);
 el.btnCloseVehicle.addEventListener('click', resumePlay);
 el.btnVehicleRepair.addEventListener('click', () => {
   const car = selectedVehicle;
-  if (!car || !inventory.getSelectedItem()?.canRepair || car.condition >= 100) return;
+  if (!car || !canRepairFromMenu(car)) return;
   if (Math.abs(car.speed) > 0.65) { showToast('Сначала остановите машину.'); return; }
-  repairVehicle(car);
-  renderVehicleActions(car);
+  if (repairVehicle(car)) renderVehicleActions(car);
 });
+if (el.btnVehicleRefuel) {
+  el.btnVehicleRefuel.addEventListener('click', () => {
+    const car = selectedVehicle;
+    if (!car) return;
+    if (refuelVehicle(car)) renderVehicleActions(car);
+  });
+}
 el.menuVehicle.addEventListener('click', (event) => {
   if (event.target === el.menuVehicle) resumePlay();
 });
+el.menuVehicle.addEventListener('mousedown', (event) => {
+  if (event.button === 2) {
+    event.preventDefault();
+    resumePlay();
+  }
+});
+if (el.vehicleWheel) {
+  el.vehicleWheel.addEventListener('mousemove', (event) => {
+    if (event.target.closest('.vehicle-wheel-center')) {
+      clearVehicleWheelHover();
+      return;
+    }
+    const direct = event.target.closest('.vehicle-choice');
+    if (direct && direct.dataset.sectorIndex !== undefined) {
+      setVehicleWheelHover(Number(direct.dataset.sectorIndex));
+      return;
+    }
+    setVehicleWheelHover(vehicleSectorAtPoint(event.clientX, event.clientY));
+  });
+  el.vehicleWheel.addEventListener('mouseleave', clearVehicleWheelHover);
+  el.vehicleWheel.addEventListener('click', (event) => {
+    if (event.target.closest('.vehicle-choice') || event.target.closest('.vehicle-wheel-center')) return;
+    const sector = vehicleSectorAtPoint(event.clientX, event.clientY);
+    if (sector < 0) return;
+    const button = el.vehicleActions.querySelector(`.vehicle-choice[data-sector-index="${sector}"]`);
+    button?.click();
+  });
+}
 el.menuVehicle.addEventListener('keydown', (event) => {
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.code)) return;
   event.preventDefault();
