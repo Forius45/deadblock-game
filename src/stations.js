@@ -26,8 +26,11 @@ export function findFurnaceRecipe(inputId) {
 }
 
 export function getFuelBurnTime(itemId) {
-  return FURNACE_FUELS[itemId] || 0;
+  return Object.hasOwn(FURNACE_FUELS, itemId) ? FURNACE_FUELS[itemId] : 0;
 }
+
+const MAX_BURN_TIME = Math.max(...Object.values(FURNACE_FUELS));
+const TIME_EPSILON = 1e-8;
 
 function emptyFurnace() {
   return {
@@ -41,11 +44,9 @@ function emptyFurnace() {
   };
 }
 
-function canOutputAccept(output, itemId, addCount) {
-  const def = ITEMS[itemId];
-  if (!def) return false;
-  if (!output) return addCount <= def.stack;
-  return output.id === itemId && output.count + addCount <= def.stack;
+export function canFurnaceFitOutput(output, recipe) {
+  const { outputId, outputCount } = recipe;
+  return !output || (output.id === outputId && output.count + outputCount <= ITEMS[outputId].stack);
 }
 
 function addToSlot(slot, itemId, count) {
@@ -87,6 +88,7 @@ export class FurnaceManager {
   }
 
   insertInto(key, target, itemId, count) {
+    if (!Number.isInteger(count) || count <= 0) return 0;
     if (target !== 'input' && target !== 'fuel') return 0;
     if (target === 'input' && !findFurnaceRecipe(itemId)) return 0;
     if (target === 'fuel' && getFuelBurnTime(itemId) <= 0) return 0;
@@ -123,59 +125,67 @@ export class FurnaceManager {
     return drops;
   }
 
-  tick(dt) {
-    let anyChanged = false;
+  tick(dt, watchedKey = null) {
     let completed = 0;
-    for (const f of this.furnaces.values()) {
-      const recipe = f.input ? findFurnaceRecipe(f.input.id) : null;
-      const canSmelt = Boolean(
-        recipe &&
-        f.input.count >= recipe.inputCount &&
-        canOutputAccept(f.output, recipe.outputId, recipe.outputCount)
-      );
+    let watchedChanged = false;
+    let watchedSlotsChanged = false;
+    let watchedCompleted = false;
+    if (!Number.isFinite(dt) || dt <= 0) return { completed, watchedChanged, watchedSlotsChanged, watchedCompleted };
 
-      // Consume next fuel item automatically if needed and something can smelt
-      if (f.burnTime <= 0 && canSmelt && f.fuel && f.fuel.count > 0) {
-        const burn = getFuelBurnTime(f.fuel.id);
-        if (burn > 0) {
-          f.burnTime = burn;
-          f.burnMax = burn;
-          f.fuel.count--;
-          if (f.fuel.count <= 0) f.fuel = null;
-          anyChanged = true;
+    for (const [key, f] of this.furnaces) {
+      const recipe = findFurnaceRecipe(f.input?.id);
+      let remaining = dt;
+      let changed = false;
+      let slotsChanged = false;
+      while (remaining > TIME_EPSILON) {
+        const canSmelt = recipe && f.input?.count >= recipe.inputCount && canFurnaceFitOutput(f.output, recipe);
+        if (!f.burnTime && canSmelt && f.fuel) {
+          f.burnTime = getFuelBurnTime(f.fuel.id);
+          f.burnMax = f.burnTime;
+          if (--f.fuel.count === 0) f.fuel = null;
+          slotsChanged = true;
         }
-      }
 
-      if (f.burnTime > 0) {
-        f.burnTime = Math.max(0, f.burnTime - dt);
-        anyChanged = true;
+        if (!f.burnTime) {
+          if (f.cookTime > 0) {
+            f.cookTime = Math.max(0, f.cookTime - remaining * 2);
+            changed = true;
+          }
+          break;
+        }
+
+        const timeToCook = canSmelt ? Math.max(0, recipe.duration - f.cookTime) : Infinity;
+        const step = Math.min(remaining, f.burnTime, timeToCook);
+        remaining -= step;
+        f.burnTime = Math.max(0, f.burnTime - step);
+        if (f.burnTime < TIME_EPSILON) {
+          f.burnTime = 0;
+          f.burnMax = 0;
+        }
+        changed = true;
+
         if (canSmelt) {
           f.cookDuration = recipe.duration;
-          f.cookTime += dt;
-          if (f.cookTime >= recipe.duration) {
-            f.cookTime -= recipe.duration;
+          f.cookTime += step;
+          if (f.cookTime + TIME_EPSILON >= recipe.duration) {
+            f.cookTime = 0;
             f.input.count -= recipe.inputCount;
-            if (f.input.count <= 0) f.input = null;
-            const res = addToSlot(f.output, recipe.outputId, recipe.outputCount);
-            f.output = res.slot;
+            if (f.input.count === 0) f.input = null;
+            f.output = addToSlot(f.output, recipe.outputId, recipe.outputCount).slot;
             completed++;
+            if (key === watchedKey) watchedCompleted = true;
+            slotsChanged = true;
           }
         } else {
-          f.cookTime = Math.max(0, f.cookTime - dt * 1.5);
-          if (!recipe) f.cookDuration = 0;
-        }
-      } else {
-        if (f.cookTime > 0) {
-          f.cookTime = Math.max(0, f.cookTime - dt * 2.0);
-          anyChanged = true;
-        }
-        if (f.burnMax > 0) {
-          f.burnMax = 0;
-          anyChanged = true;
+          f.cookTime = Math.max(0, f.cookTime - step * 1.5);
         }
       }
+      if (key === watchedKey) {
+        watchedChanged = changed || slotsChanged;
+        watchedSlotsChanged = slotsChanged;
+      }
     }
-    return { anyChanged, completed };
+    return { completed, watchedChanged, watchedSlotsChanged, watchedCompleted };
   }
 
   serialize() {
@@ -208,10 +218,19 @@ export class FurnaceManager {
       f.input = sanitizeSlot(raw.input);
       f.fuel = sanitizeSlot(raw.fuel);
       f.output = sanitizeSlot(raw.output);
-      f.burnTime = Number.isFinite(raw.burnTime) ? Math.max(0, raw.burnTime) : 0;
-      f.burnMax = Number.isFinite(raw.burnMax) ? Math.max(f.burnTime, raw.burnMax) : f.burnTime;
-      f.cookTime = Number.isFinite(raw.cookTime) ? Math.max(0, raw.cookTime) : 0;
-      f.cookDuration = Number.isFinite(raw.cookDuration) ? Math.max(0, raw.cookDuration) : 0;
+      const recipe = findFurnaceRecipe(f.input?.id);
+      if (!recipe) f.input = null;
+      if (!getFuelBurnTime(f.fuel?.id)) f.fuel = null;
+      f.burnTime = Number.isFinite(raw.burnTime) ? Math.min(MAX_BURN_TIME, Math.max(0, raw.burnTime)) : 0;
+      if (f.burnTime > 0) {
+        f.burnMax = Number.isFinite(raw.burnMax)
+          ? Math.min(MAX_BURN_TIME, Math.max(f.burnTime, raw.burnMax))
+          : f.burnTime;
+      }
+      if (recipe && f.input.count >= recipe.inputCount) {
+        f.cookDuration = recipe.duration;
+        f.cookTime = Number.isFinite(raw.cookTime) ? Math.min(recipe.duration, Math.max(0, raw.cookTime)) : 0;
+      }
       this.furnaces.set(key, f);
     }
   }

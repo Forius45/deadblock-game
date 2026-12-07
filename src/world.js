@@ -370,8 +370,8 @@ export class VoxelWorld {
       this.onBlockEdit?.(x, y, z, blockId);
     }
 
-    this.buildChunkMesh(cx, cz);
-    // Rebuild adjacent chunk if edited on chunk boundary
+    if (this.chunkMeshes.has(cKey)) this.buildChunkMesh(cx, cz);
+    // Keep already-rendered neighbors in sync at chunk boundaries.
     if (lx === 0 && this.chunkMeshes.has(`${cx - 1},${cz}`)) this.buildChunkMesh(cx - 1, cz);
     if (lx === CHUNK_SIZE - 1 && this.chunkMeshes.has(`${cx + 1},${cz}`)) this.buildChunkMesh(cx + 1, cz);
     if (lz === 0 && this.chunkMeshes.has(`${cx},${cz - 1}`)) this.buildChunkMesh(cx, cz - 1);

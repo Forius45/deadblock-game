@@ -308,11 +308,28 @@ test('a pursuing zombie follows the route around a wall in the live update loop'
 });
 
 
+test('remote edits update streamed chunk data without building an offscreen mesh', () => {
+  const { world } = makeWorld();
+  const cx = 10;
+  const x = cx * CHUNK_SIZE + 7;
+  world.generateChunkData(cx, 0);
+
+  world.applyRoomBlock(x, 8, 7, BLOCK.PLANKS);
+  assert.equal(world.getBlock(x, 8, 7), BLOCK.PLANKS);
+  assert.equal(world.modifiedBlocks.get(`${x},8,7`), BLOCK.PLANKS);
+  assert.equal(world.chunkMeshes.has(`${cx},0`), false);
+
+  world.updateAround(x, 7, 9, 45, 0, 0, true);
+  assert.equal(world.chunkMeshes.has(`${cx},0`), true);
+  assert.equal(world.getBlock(x, 8, 7), BLOCK.PLANKS);
+});
+
 test('windows have one pane and foliage ray picks the visible hanging face', () => {
   const { world } = makeWorld();
   world.setBlock(7, 8, 8, BLOCK.BRICK);
   world.setBlock(9, 8, 8, BLOCK.BRICK);
   world.setBlock(8, 8, 8, BLOCK.GLASS);
+  world.buildChunkMesh(0, 0);
   assert.equal(world.chunkMeshes.get('0,0').glassMesh.geometry.attributes.position.count, 4);
 
   const alongGlass = new THREE.Vector3(1, 0, 0);
@@ -360,6 +377,69 @@ test('dedicated FurnaceManager smelts stone, charcoal, and raw food in backgroun
   const drops = restored.removeFurnace(key);
   assert.equal(drops.some(d => d.id === 'charcoal' && d.count === 2), true);
   assert.equal(restored.furnaces.has(key), false);
+});
+
+test('a furnace advances only while burning and processes multiple batches across fuel changes', () => {
+  const mgr = new FurnaceManager();
+  const key = '8,7,10';
+  mgr.insertInto(key, 'input', 'stone', 8);
+  mgr.insertInto(key, 'fuel', 'cloth', 1);
+
+  const first = mgr.tick(12, key);
+  assert.equal(first.completed, 1);
+  assert.equal(first.watchedSlotsChanged, true);
+  assert.equal(mgr.get(key).cookTime, 0);
+  assert.equal(mgr.isBurning(key), false);
+
+  mgr.insertInto(key, 'fuel', 'cloth', 3);
+  assert.equal(mgr.tick(16.5, key).completed, 3);
+  assert.equal(mgr.get(key).output.count, 4);
+  assert.equal(mgr.get(key).burnTime, 4.5);
+});
+
+test('a blocked furnace keeps its fuel and reports ignition for the watched slots', () => {
+  const mgr = new FurnaceManager();
+  const key = '8,7,10';
+  mgr.deserialize({ [key]: {
+    input: { id: 'raw_food', count: 2 },
+    fuel: { id: 'wood', count: 1 },
+    output: { id: 'metal', count: 4 },
+  } });
+  assert.equal(mgr.tick(8, key).watchedSlotsChanged, false);
+  assert.equal(mgr.isBurning(key), false);
+  assert.equal(mgr.get(key).fuel.count, 1);
+
+  assert.equal(mgr.takeSlot(key, 'output', new Inventory()), 4);
+  const started = mgr.tick(0.1, key);
+  assert.equal(started.watchedSlotsChanged, true);
+  assert.equal(started.completed, 0);
+  assert.equal(mgr.get(key).fuel, null);
+  assert.equal(mgr.isBurning(key), true);
+});
+
+test('workbench batch counts respect inventory space and never spend ingredients while previewing', () => {
+  const inventory = new Inventory();
+  inventory.slots.fill({ id: 'stone', count: 64 });
+  inventory.slots[0] = { id: 'cloth', count: 30 };
+  inventory.slots[1] = { id: 'nails', count: 16 };
+  inventory.slots[2] = null;
+  const recipe = RECIPES.find(({ id }) => id === 'craft_school_bag');
+  const before = inventory.serialize();
+
+  assert.equal(inventory.countCraftable(recipe, { nearWorkbench: true }, 99), 1);
+  assert.deepEqual(inventory.serialize(), before);
+  assert.equal(inventory.craft(recipe.id), true);
+  assert.equal(inventory.countCraftable(recipe, { nearWorkbench: true }, 99), 0);
+});
+
+test('an unlit furnace does not replace a campfire for cooking', () => {
+  const inventory = new Inventory();
+  inventory.addItem('raw_food', 1);
+  const recipe = RECIPES.find(({ id }) => id === 'craft_cooked_food');
+
+  assert.equal(inventory.canCraft(recipe, { nearFurnace: true }), false);
+  assert.equal(inventory.canCraft(recipe, { nearFurnace: true, nearBurningFurnace: true }), true);
+  assert.equal(inventory.canCraft(recipe, { nearCampfire: true }), true);
 });
 
 test('workbench recipes and 60Hz-unlimited FPS settings defaults are configured', () => {

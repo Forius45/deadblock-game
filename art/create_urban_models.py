@@ -499,15 +499,18 @@ def survival_props():
         box('Side jamb', (x, 0.48, 0.18), (0.18, 0.74, 0.22), 'stone', 0.012)
     box('Lintle', (0.50, 0.73, 0.18), (0.52, 0.24, 0.22), 'stone_dark', 0.012)
     box('Ash sill', (0.50, 0.16, 0.14), (0.56, 0.08, 0.20), 'black')
-    # Glowing coal core & flames inside firebox
-    box('Ember bed', (0.50, 0.24, 0.26), (0.48, 0.10, 0.28), 'ember')
-    box('Flame mid', (0.50, 0.36, 0.24), (0.36, 0.18, 0.16), 'flame')
-    box('Flame core', (0.50, 0.34, 0.21), (0.20, 0.12, 0.12), 'flame_hot')
+    box('Coal bed', (0.50, 0.24, 0.26), (0.48, 0.10, 0.28), 'black')
     for gx in (0.34, 0.45, 0.56, 0.67):
         box('Grate bar', (gx, 0.40, 0.09), (0.035, 0.42, 0.035), 'black')
     box('Iron cookplate', (0.50, 0.88, 0.50), (0.94, 0.08, 0.94), 'trim', 0.015)
     cylinder('Burner ring', (0.36, 0.93, 0.42), 0.17, 0.025, 'black', axis='y', sides=10)
     cylinder('Chimney', (0.66, 0.96, 0.68), 0.13, 0.16, 'steel', axis='y', sides=10)
+
+    # Export the flames independently so only a burning furnace shows them in the game.
+    model('furnace_fire')
+    box('Ember bed', (0.50, 0.245, 0.26), (0.46, 0.10, 0.27), 'ember')
+    box('Flame mid', (0.50, 0.36, 0.24), (0.36, 0.18, 0.16), 'flame')
+    box('Flame core', (0.50, 0.34, 0.21), (0.20, 0.12, 0.12), 'flame_hot')
 
     # Workbench: Timber carpenter table, lower shelf, cast-iron vise, blueprint, hammer & saw!
     model('workbench_prop')
@@ -779,6 +782,7 @@ if __name__ == '__main__':
         'wreck_cabin': (-1.2, 0, -0.5),
         'wreck_trunk': (-0.2, 0, -0.5),
         'furnace_prop': (2.2, 0, 0),
+        'furnace_fire': (2.2, 0, 0),
         'workbench_prop': (3.5, 0, 0),
         'chest_prop': (4.8, 0, 0),
         'shelf_prop': (6.1, 0, 0),

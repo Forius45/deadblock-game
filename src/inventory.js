@@ -15,6 +15,7 @@ function normalizeStations(stations) {
   return {
     nearCampfire: Boolean(stations?.nearCampfire),
     nearFurnace: Boolean(stations?.nearFurnace),
+    nearBurningFurnace: Boolean(stations?.nearBurningFurnace),
     nearWorkbench: Boolean(stations?.nearWorkbench),
   };
 }
@@ -237,7 +238,7 @@ export class Inventory {
 
   meetsStations(recipe, stations) {
     const st = normalizeStations(stations);
-    if (recipe.needsCampfire && !(st.nearCampfire || st.nearFurnace)) return false;
+    if (recipe.needsCampfire && !(st.nearCampfire || st.nearBurningFurnace)) return false;
     if (recipe.needsFurnace && !st.nearFurnace) return false;
     if (recipe.needsWorkbench && !st.nearWorkbench) return false;
     return true;
@@ -258,6 +259,20 @@ export class Inventory {
 
   canCraft(recipe, stations = false) {
     return this.craftedSlots(recipe, stations) !== null;
+  }
+
+  countCraftable(recipe, stations, limit) {
+    const draft = new Inventory();
+    draft.backpack = this.backpack;
+    draft.slots = this.slots;
+    let count = 0;
+    while (count < limit) {
+      const slots = draft.craftedSlots(recipe, stations);
+      if (!slots) break;
+      draft.slots = slots;
+      count++;
+    }
+    return count;
   }
 
   craft(recipeId, stations = false) {
