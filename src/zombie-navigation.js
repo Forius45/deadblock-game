@@ -6,7 +6,7 @@ const MAX_VISITED = 240;
 const MAX_RANGE = 24;
 
 export function bashableBlock(id) {
-  return id === BLOCK.PLANKS || id === BLOCK.GLASS || (BLOCK_INFO[id]?.solid && Boolean(BLOCK_INFO[id].zombieHits));
+  return id === BLOCK.PLANKS || BLOCK_INFO[id]?.isWindow || (BLOCK_INFO[id]?.solid && Boolean(BLOCK_INFO[id].zombieHits));
 }
 
 function stepCost(world, from, x, y, z, canBash) {
@@ -20,7 +20,7 @@ function stepCost(world, from, x, y, z, canBash) {
     if (!BLOCK_INFO[block]?.solid) continue;
     if (!canBash || !bashableBlock(block)) return Infinity;
     if (BLOCK_INFO[block].doorHalf === 'top' && world.getBlock(x, height - 1, z) === BLOCK.DOOR_CLOSED) continue;
-    cost += block === BLOCK.GLASS ? 3 : 8;
+    cost += BLOCK_INFO[block].isWindow ? 3 : 8;
   }
   return cost;
 }

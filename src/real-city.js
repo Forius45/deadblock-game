@@ -1,5 +1,6 @@
 import { BLOCK, CHUNK_SIZE } from './constants.js';
 import map from './maps/ekaterinburg.json' with { type: 'json' };
+import { buildingFacades, lotRectangle, makeFloorPlan } from './city-building-plan.js';
 
 const [WEST, NORTH, EAST, SOUTH] = map.bounds;
 const FLOOR_HEIGHT = 4;
@@ -100,7 +101,7 @@ function surfaceAt(x, z) {
     const shoulderParking = parking && !paved && !water && !nearest.bridge;
     return { block: paved ? dashed ? BLOCK.ASPHALT_LINE : BLOCK.ASPHALT :
       shoulderParking ? BLOCK.ASPHALT : BLOCK.SIDEWALK,
-      road: paved, bridge: nearest.bridge, rail, water, park: false, parking: shoulderParking,
+      road: paved, nearRoad: true, bridge: nearest.bridge, rail, water, park: false, parking: shoulderParking,
       pier: nearest.bridge && distance < 1.1 && Math.floor(along) % 12 < 2 };
   }
   return { block: water ? BLOCK.WATER : parking ? BLOCK.ASPHALT : park ? BLOCK.GRASS_DEAD : BLOCK.SIDEWALK,
@@ -278,20 +279,180 @@ function buildingAt(x, z) {
   return (buildingChunks.get(bucketKey(x, z)) || []).some(building => inRing(x + 0.5, z + 0.5, building.points));
 }
 
-function viableBay(x, z, alongX) {
+const modernMapWidth = EAST - WEST;
+const modernOwners = new Uint16Array(modernMapWidth * (SOUTH - NORTH));
+const doorApproaches = new Uint8Array(modernOwners.length);
+const modernBuildings = [];
+let modernChunks = null;
+
+function insideMap(x, z) {
+  return x >= WEST && x < EAST && z >= NORTH && z < SOUTH;
+}
+
+function ownershipIndex(x, z) {
+  return (z - NORTH) * modernMapWidth + x - WEST;
+}
+
+function modernOwner(x, z) {
+  return insideMap(x, z) ? modernOwners[ownershipIndex(x, z)] : 0;
+}
+
+function isDoorApproach(x, z) {
+  return insideMap(x, z) && doorApproaches[ownershipIndex(x, z)] !== 0;
+}
+
+function modernBuildingIndex() {
+  if (modernChunks) return modernChunks;
+  const occupied = new Uint8Array(modernOwners.length);
+  const projects = [...buildingFeatures].sort((a, b) =>
+    Number(b.type === 'mall') - Number(a.type === 'mall') || lotArea(b) - lotArea(a) || a.id - b.id);
+
+  function lotArea({ bounds: [x0, z0, x1, z1] }) {
+    return (x1 - x0) * (z1 - z0);
+  }
+
+  function isAvailable(x, z) {
+    if (!insideMap(x, z) || occupied[ownershipIndex(x, z)]) return false;
+    const ground = terrain(x, z);
+    return !ground.water && !ground.bridge && !ground.road && !ground.parking;
+  }
+
+  for (const project of projects) {
+    const { bounds: [x0, z0, x1, z1], points } = project;
+    const lot = (x, z) => inRing(x + 0.5, z + 0.5, points);
+    // Small lots may be squared out by one cell, without flattening streets or occupied space.
+    const snug = lotRectangle(project.bounds, isAvailable, lot);
+    const rect = snug || lotRectangle([x0 - 1, z0 - 1, x1 + 1, z1 + 1], isAvailable,
+      (x, z) => lot(x, z) || CARDINALS.some(([dx, dz]) => inRing(x + 0.5 + dx * 0.65, z + 0.5 + dz * 0.65, points)), 4, 4);
+    if (!rect) continue;
+    const building = { ...project, ...rect, id: project.id, plans: [] };
+    const number = modernBuildings.push(building);
+    for (let z = rect.z0 - 1; z <= rect.z1 + 1; z++) for (let x = rect.x0 - 1; x <= rect.x1 + 1; x++) {
+      if (!insideMap(x, z)) continue;
+      const i = ownershipIndex(x, z);
+      occupied[i] = 1;
+      if (x >= rect.x0 && x <= rect.x1 && z >= rect.z0 && z <= rect.z1) modernOwners[i] = number;
+    }
+  }
+
+  for (const b of modernBuildings) {
+    let bestScore = -Infinity;
+    for (const facade of buildingFacades(b)) {
+      for (let step = facade.start; step <= facade.end; step++) {
+        const [x, z] = facade.at(step);
+        const { dx, dz } = facade;
+        const outside = terrain(x + dx, z + dz);
+        if (outside.water || outside.bridge || modernOwner(x + dx, z + dz)) continue;
+        let score = -Math.abs(step - (facade.start + facade.end) / 2) * 0.4;
+        for (let d = 1; d <= 6; d++) {
+          const ax = x + d * dx, az = z + d * dz;
+          if (modernOwner(ax, az) || terrain(ax, az).water) break;
+          const ground = terrain(ax, az);
+          score += ground.road || ground.parking ? 9 / d : 0.15;
+        }
+        if (score > bestScore) {
+          b.entry = { x, z, dx, dz };
+          bestScore = score;
+        }
+      }
+    }
+    const interiorWidth = b.x1 - b.x0 - 1;
+    const interiorDepth = b.z1 - b.z0 - 1;
+    if (b.entry && b.levels > 1 && interiorWidth >= 6 && interiorDepth >= 4 &&
+        interiorWidth * interiorDepth >= 45) {
+      b.stair = {
+        x: b.entry.x - b.x0 < b.x1 - b.entry.x ? b.x1 - 6 : b.x0 + 1,
+        z: b.entry.z - b.z0 < b.z1 - b.entry.z ? b.z1 - 4 : b.z0 + 1,
+      };
+    }
+    if (b.entry) {
+      const { x, z, dx, dz } = b.entry;
+      for (let d = 1; d <= 3; d++) {
+        const ax = x + d * dx, az = z + d * dz;
+        if (!insideMap(ax, az) || modernOwner(ax, az)) break;
+        doorApproaches[ownershipIndex(ax, az)] = 1;
+      }
+    }
+    b.bounds = [b.x0, b.z0, b.x1, b.z1];
+  }
+  modernChunks = indexFeatures(modernBuildings.filter(b => b.entry));
+  return modernChunks;
+}
+
+function finishModernBuilding(building, set, base, chunk) {
+  const { x0, z0, x1, z1, entry, stair } = building;
+  const residence = building.type === 'house';
+  const mall = building.type === 'mall';
+  const levels = stair ? building.levels : 1;
+  const floor = residence ? BLOCK.PLANKS : BLOCK.CONCRETE;
+  const wallBlock = mall ? BLOCK.PLASTER : [BLOCK.BRICK, BLOCK.CONCRETE, BLOCK.PLASTER, BLOCK.MOSSY_BRICK][building.id % 4];
+  const trim = mall || levels >= 4 ? BLOCK.CONCRETE : wallBlock;
+  for (let level = 0; level < levels; level++) {
+    const variant = level % 3;
+    building.plans[variant] ||= makeFloorPlan(building, variant);
+  }
+
+  for (let z = Math.max(z0, chunk[1]); z <= Math.min(z1, chunk[1] + CHUNK_SIZE - 1); z++) {
+    for (let x = Math.max(x0, chunk[0]); x <= Math.min(x1, chunk[0] + CHUNK_SIZE - 1); x++) {
+      const wall = x === x0 || x === x1 || z === z0 || z === z1;
+      const corner = (x === x0 || x === x1) && (z === z0 || z === z1);
+      const isEntry = x === entry.x && z === entry.z;
+      const dx = x === x0 ? -1 : x === x1 ? 1 : 0;
+      const dz = z === z0 ? -1 : z === z1 ? 1 : 0;
+      const span = dx ? z - z0 : x - x0;
+      const windowCandidate = wall && !corner &&
+        (mall ? span % 5 !== 0 : (span + building.id) % 4 < 2) &&
+        Math.abs(x - entry.x) + Math.abs(z - entry.z) > 1 &&
+        !modernOwner(x + dx, z + dz) && !modernOwner(x + 2 * dx, z + 2 * dz) &&
+        !modernOwner(x + 3 * dx, z + 3 * dz);
+
+      for (let level = 0; level < levels; level++) {
+        const y = base + level * FLOOR_HEIGHT;
+        const plan = building.plans[level % 3];
+        set(x, y - 1, z, wall && level > 0 ? trim : floor);
+        if (wall) {
+          const ix = x - dx, iz = z - dz;
+          const light = windowCandidate && !insideFlight(ix, iz, stair) &&
+            !plan.partition(ix, iz) && !plan.partition(ix - dx, iz - dz) && !plan.furniture(ix, iz);
+          const glass = dx ? BLOCK.WINDOW_Z : BLOCK.WINDOW_X;
+          for (let h = 0; h < FLOOR_HEIGHT - 1; h++) {
+            const window = light && (h === 1 || (mall && (level === 0 || h === 2)));
+            set(x, y + h, z, window ? glass : corner ? trim : wallBlock);
+          }
+          if (level === 0 && isEntry) {
+            set(x, y, z, BLOCK.DOOR_CLOSED);
+            set(x, y + 1, z, BLOCK.DOOR_TOP_CLOSED);
+          }
+        } else if (plan.partition(x, z)) {
+          for (let h = 0; h < FLOOR_HEIGHT - 1; h++) set(x, y + h, z, wallBlock);
+        } else {
+          const furniture = plan.furniture(x, z);
+          if (furniture) set(x, y, z, furniture);
+        }
+      }
+      const roof = base + levels * FLOOR_HEIGHT - 1;
+      set(x, roof, z, residence && levels < 3 ? BLOCK.ROOF_SHINGLES : BLOCK.CONCRETE);
+      if (wall && (mall || levels > 2) && roof < 42) set(x, roof + 1, z, trim);
+    }
+  }
+  if (stair) finishStairs(set, stair, base, levels, floor);
+}
+
+function viableBay(x, z, alongX, improved) {
   let parkingCells = 0;
   for (let along = -2; along <= 2; along++) for (let cross = -1; cross <= 1; cross++) {
     const bx = x + (alongX ? along : cross);
     const bz = z + (alongX ? cross : along);
     const cell = terrain(bx, bz);
-    if (cell.road || cell.water || cell.bridge || buildingAt(bx, bz)) return false;
+    if (cell.road || cell.water || cell.bridge || (improved ? modernOwner(bx, bz) || isDoorApproach(bx, bz) : buildingAt(bx, bz))) return false;
     if (cell.parking) parkingCells++;
   }
   return parkingCells >= 3;
 }
 
-function parkingBays(area) {
-  if (area.bays) return area.bays;
+function parkingBays(area, improved) {
+  const cache = improved ? 'improvedBays' : 'bays';
+  if (area[cache]) return area[cache];
   const [x0, z0, x1, z1] = boundsOf(area.points);
   const preferX = x1 - x0 > z1 - z0;
   const candidates = [];
@@ -305,22 +466,50 @@ function parkingBays(area) {
   const limit = Math.max(1, Math.min(7, Math.floor(candidates.length / 16)));
   for (const { x, z } of candidates) {
     if (bays.some(other => Math.abs(x - other.x) < 5 && Math.abs(z - other.z) < 5)) continue;
-    const alongX = viableBay(x, z, preferX) ? preferX : viableBay(x, z, !preferX) ? !preferX : null;
+    const alongX = viableBay(x, z, preferX, improved) ? preferX : viableBay(x, z, !preferX, improved) ? !preferX : null;
     if (alongX === null) continue;
     bays.push({ x, z, alongX });
     if (bays.length >= limit) break;
   }
-  area.bays = bays;
+  area[cache] = bays;
   return bays;
 }
 
-export function paintRealCityChunk(originX, originZ, setLocal, ground, registerCar, plantTree, paintWreck, randomAt) {
+function treeHasSpace(x, z) {
+  // A tree's canopy must stay clear of both the wall and the cell in front of its windows.
+  for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+    if (modernOwner(x + dx, z + dz)) return false;
+  }
+  return true;
+}
+
+const yardCache = new Map();
+
+function hasCourtyard(x, z) {
+  const x0 = Math.floor(x / 8) * 8, z0 = Math.floor(z / 8) * 8;
+  const key = `${x0},${z0}`;
+  if (!yardCache.has(key)) {
+    let clear = (Math.imul(x0 >> 3, 83) ^ Math.imul(z0 >> 3, 131)) % 3 === 0;
+    for (let dz = 1; dz < 7 && clear; dz++) for (let dx = 1; dx < 7; dx++) {
+      const px = x0 + dx, pz = z0 + dz;
+      const ground = terrain(px, pz);
+      if (modernOwner(px, pz) || ground.nearRoad || ground.water || ground.parking || ground.park) {
+        clear = false;
+        break;
+      }
+    }
+    yardCache.set(key, clear);
+  }
+  return yardCache.get(key);
+}
+
+export function paintRealCityChunk(originX, originZ, setLocal, ground, registerCar, plantTree, paintWreck, randomAt, improved = false) {
   if (originX < WEST || originX >= EAST || originZ < NORTH || originZ >= SOUTH) return false;
   const set = (x, y, z, block) => setLocal(x - originX, y, z - originZ, block);
   const key = bucketKey(originX, originZ);
   const cells = terrainChunk(originX, originZ);
   const rng = randomAt(originX + 421, originZ - 638);
-  const buildings = buildingChunks.get(key) || [];
+  const buildings = (improved ? modernBuildingIndex() : buildingChunks).get(key) || [];
   for (let lz = 0; lz < CHUNK_SIZE; lz++) for (let lx = 0; lx < CHUNK_SIZE; lx++) {
     const x = originX + lx;
     const z = originZ + lz;
@@ -330,19 +519,25 @@ export function paintRealCityChunk(originX, originZ, setLocal, ground, registerC
       ? y === ground - 1 ? BLOCK.WATER : cell.pier ? BLOCK.CONCRETE : BLOCK.DIRT
       : y <= 3 ? BLOCK.STONE : BLOCK.DIRT);
 
-    let block = cell.block;
+    const yardX = x & 7, yardZ = z & 7;
+    const residentialYard = improved && yardX >= 1 && yardX <= 6 && yardZ >= 1 && yardZ <= 6 && hasCourtyard(x, z);
+    let block = residentialYard ? BLOCK.GRASS_DEAD : cell.block;
+    if (residentialYard && yardX === 4 && yardZ === 4) {
+      if (treeHasSpace(x, z)) plantTree(set, x, ground + 1, z, rng);
+      if (!isDoorApproach(x + 2, z)) set(x + 2, ground + 1, z, BLOCK.BENCH);
+    }
     if (cell.water && !cell.bridge) block = BLOCK.AIR;
     if (cell.parking && ((x + 32) % 4 === 0 && (z + 32) % 8 < 6)) block = BLOCK.PARKING_LINE;
     setLocal(lx, ground, lz, block);
     if (cell.rail) setLocal(lx, ground + 1, lz, cell.rail);
-    if (cell.park && rng() < 0.032 && !buildings.some(b => inRing(x + 0.5, z + 0.5, b.points))) {
+    if (cell.park && rng() < 0.032 && (improved ? treeHasSpace(x, z) : !buildings.some(b => inRing(x + 0.5, z + 0.5, b.points)))) {
       if (lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13) plantTree(set, x, ground + 1, z, rng);
     }
   }
   const parked = new Set();
   for (const area of areaChunks.get(key) || []) {
     if (area.type !== 'parking') continue;
-    for (const { x, z, alongX } of parkingBays(area)) {
+    for (const { x, z, alongX } of parkingBays(area, improved)) {
       const bay = `${x},${z}`;
       if (parked.has(bay)) continue;
       parked.add(bay);
@@ -355,7 +550,8 @@ export function paintRealCityChunk(originX, originZ, setLocal, ground, registerC
     }
   }
   // Clip each building to the current chunk without changing its floor plan.
-  for (const building of buildings) decorateBuilding(building, set, ground + 1, [originX, originZ]);
+  const build = improved ? finishModernBuilding : decorateBuilding;
+  for (const building of buildings) build(building, set, ground + 1, [originX, originZ]);
 
   // A parked starting car in the public square gives every seed a drivable vehicle.
   if (originX === 0 && originZ === 0) {

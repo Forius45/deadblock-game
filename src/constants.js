@@ -81,6 +81,8 @@ export const BLOCK = {
   CHAIR: 78,
   SOFA: 79,
   SHOP_COUNTER: 80,
+  WINDOW_X: 81,
+  WINDOW_Z: 82,
 };
 
 const pavement = {
@@ -111,7 +113,7 @@ export const BLOCK_INFO = {
   [BLOCK.DOOR_OPEN]: { name: 'Дверь (открыта)', solid: false, transparent: true, hardness: 1.4, wood: true, repairable: true, isDoor: true, doorHalf: 'bottom', dropItem: 'door', dropCount: 1, tile: { all: 17 }, customMesh: 'door_open' },
   [BLOCK.DOOR_TOP_CLOSED]: { name: 'Дверь', solid: true, transparent: true, hardness: 1.4, zombieHits: 6, wood: true, repairable: true, isDoor: true, doorHalf: 'top', dropItem: 'door', dropCount: 1, tile: { all: 21 }, customMesh: 'door_top_closed' },
   [BLOCK.DOOR_TOP_OPEN]: { name: 'Дверь (открыта)', solid: false, transparent: true, hardness: 1.4, wood: true, repairable: true, isDoor: true, doorHalf: 'top', dropItem: 'door', dropCount: 1, tile: { all: 21 }, customMesh: 'door_top_open' },
-  [BLOCK.GLASS]: { name: 'Стекло', solid: true, transparent: true, hardness: 0.35, dropItem: null, tile: { all: 18 } },
+  [BLOCK.GLASS]: { name: 'Стекло', solid: true, transparent: true, isWindow: true, hardness: 0.35, dropItem: null, tile: { all: 18 } },
   [BLOCK.CAR_BODY]: { name: 'Обломок машины', solid: true, transparent: true, hardness: 2.0, stone: true, metal: true, dropItem: 'metal', dropCount: 2, tile: { all: 19 }, customMesh: 'wreck' },
   [BLOCK.BEDROCK]: { name: 'Коренная порода', solid: true, transparent: false, hardness: Infinity, dropItem: null, tile: { all: 20 } },
   [BLOCK.BED]: { name: 'Кровать', solid: true, transparent: true, hardness: 0.5, isBed: true, dropItem: 'bed', dropCount: 1, tile: { all: 22 }, customMesh: 'bed' },
@@ -180,6 +182,8 @@ BLOCK_INFO[BLOCK.FUEL_PUMP] = {
 BLOCK_INFO[BLOCK.GLASS_DARK] = {
   name: 'Фасадное стекло', solid: true, transparent: true, hardness: 0.45, dropItem: null, tile: { all: 46 },
 };
+BLOCK_INFO[BLOCK.WINDOW_X] = { ...BLOCK_INFO[BLOCK.GLASS], windowSide: 0 };
+BLOCK_INFO[BLOCK.WINDOW_Z] = { ...BLOCK_INFO[BLOCK.GLASS], windowSide: 1 };
 BLOCK_INFO[BLOCK.WATER] = { name: 'Вода', solid: false, transparent: true, hardness: Infinity, tile: { all: 47 } };
 BLOCK_INFO[BLOCK.PARKING_LINE] = { ...pavement, name: 'Разметка парковки', tile: { top: 48, all: 3 } };
 for (const [id, mesh] of [[BLOCK.BRIDGE_RAIL_X, 'bridge_rail_x'], [BLOCK.BRIDGE_RAIL_Z, 'bridge_rail_z']]) {

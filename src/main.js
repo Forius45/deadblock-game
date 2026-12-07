@@ -2104,7 +2104,7 @@ function fireGun(item) {
       const impact = origin.clone().addScaledVector(dir, blockHit.dist - 0.05);
       tracerEnd = impact;
       particles.burst(impact, 0xc8c0a8, 4, 2.4);
-      if (blockHit.blockId === BLOCK.GLASS) {
+      if (BLOCK_INFO[blockHit.blockId]?.isWindow) {
         world.setBlock(blockHit.x, blockHit.y, blockHit.z, BLOCK.AIR);
         sound.blockBreak();
       }
@@ -2381,7 +2381,7 @@ function handleRightClick() {
 
   // 1b. Hammer repairs damaged barricades/doors OR boards up GLASS windows with Planks + Nails!
   if (hit && item?.canRepair) {
-    if (hit.blockId === BLOCK.GLASS) {
+    if (BLOCK_INFO[hit.blockId]?.isWindow) {
       if (inventory.countItem('planks') >= 1 && inventory.countItem('nails') >= 2) {
         inventory.removeItem('planks', 1);
         inventory.removeItem('nails', 2);
@@ -3338,7 +3338,7 @@ function tick(now) {
     if (bInfo?.isBed && bInfo.mate && world.getBlock(target.x + bInfo.dx, target.y, target.z + bInfo.dz) === bInfo.mate) {
       selectionBox.scale.set(bInfo.dx ? 2 : 1, 0.62, bInfo.dz ? 2 : 1);
       selectionBox.position.set(target.x + 0.5 + bInfo.dx * 0.5, target.y + 0.31, target.z + 0.5 + bInfo.dz * 0.5);
-    } else if (target.blockId === BLOCK.VINES || target.blockId === BLOCK.GLASS) {
+    } else if (target.blockId === BLOCK.VINES || bInfo?.isWindow) {
       const [x0,y0,z0,x1,y1,z1] = world.propBounds(target.x,target.y,target.z,target.blockId);
       selectionBox.scale.set(x1-x0,y1-y0,z1-z0);
       selectionBox.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);

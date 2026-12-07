@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { cityVersionFromSave, PROCEDURAL_CITY_VERSION, REAL_CITY_VERSION } from '../src/city.js';
+import { cityVersionFromSave, CITY_GENERATOR_VERSION, PROCEDURAL_CITY_VERSION, REAL_CITY_VERSION } from '../src/city.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { BLOCK, BLOCK_INFO } from '../src/constants.js';
@@ -11,6 +11,7 @@ import { DropManager } from '../src/drops.js';
 import { Inventory } from '../src/inventory.js';
 import { WildlifeManager } from '../src/wildlife.js';
 import { AtmosphereSystem } from '../src/atmosphere.js';
+import { makeFloorPlan } from '../src/city-building-plan.js';
 
 function city(seed = 42019) {
   const scene = new THREE.Scene();
@@ -451,6 +452,55 @@ test('the mapped Passage shopping center has an entrance, usable stairs, and fur
   assert.ok(chunks.some(chunk => chunk.blocks.includes(BLOCK.SHOP_COUNTER)));
   assert.ok(chunks.some(chunk => chunk.blocks.includes(BLOCK.SHELF)));
   const other = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  other.generatorVersion = REAL_CITY_VERSION;
   for (const { cx, cz } of [...chunks].reverse()) other.generateChunkData(cx, cz);
   for (const { cx, cz, blocks } of chunks) assert.deepEqual(blocks, other.chunkData.get(`${cx},${cz}`).blocks);
+});
+
+test('the improved real city gives facades an unobstructed view along their stored window axis', () => {
+  const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  world.generatorVersion = CITY_GENERATOR_VERSION;
+  for (let cx = -8; cx <= 8; cx++) for (let cz = -8; cz <= 7; cz++) world.generateChunkData(cx, cz);
+  let windows = 0;
+  let frontDoors = 0;
+  for (const { cx, cz, blocks } of world.chunkData.values()) {
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      if (block === BLOCK.DOOR_CLOSED) frontDoors++;
+      const side = BLOCK_INFO[block]?.windowSide;
+      if (side === undefined) continue;
+      const x = cx * 16 + (i & 15);
+      const z = cz * 16 + ((i >> 4) & 15);
+      const y = i >> 8;
+      const dx = side === 1 ? 1 : 0;
+      const dz = 1 - dx;
+      if (!world.hasChunkAt(x + dx, z + dz) || !world.hasChunkAt(x - dx, z - dz)) continue;
+      assert.equal(world.propRotation(x, y, z, block), side);
+      assert.ok(!world.isSolid(x + dx, y, z + dz), `blocked window at ${x},${y},${z}`);
+      assert.ok(!world.isSolid(x - dx, y, z - dz), `blocked window at ${x},${y},${z}`);
+      windows++;
+    }
+  }
+  assert.ok(windows > 1500);
+  assert.ok(frontDoors > 110);
+  assert.equal(world.getBlock(115, 5, 87), BLOCK.WATER);
+  assert.ok([BLOCK.ASPHALT, BLOCK.ASPHALT_LINE].includes(world.getBlock(115, 6, 87)));
+  const walker = { pos: new THREE.Vector3(-80.55, 7.001, 28.5), onGround: true };
+  for (let i = 0; i < 80; i++) walkAxis(world, walker, 'x', 0.075, () => false);
+  assert.ok(walker.pos.y >= 11 && walker.pos.x > -75);
+});
+
+test('studio furniture is present near the door and farther into a narrow building, with a clear passage', () => {
+  const building = { type: 'house', x0: 0, z0: 0, x1: 4, z1: 12, entry: { x: 0, z: 9, dx: -1, dz: 0 } };
+  const plan = makeFloorPlan(building, 0);
+  const props = [];
+  for (let x = 1; x < 4; x++) for (let z = 1; z < 12; z++) {
+    const id = plan.furniture(x, z);
+    if (id) props.push({ x, z, id });
+  }
+  for (const x of [1, 2]) assert.equal(plan.furniture(x, 9), undefined);
+  for (let z = 1; z < 12; z++) assert.equal(plan.furniture(2, z), undefined);
+  assert.ok(props.some(({ id, z }) => id === BLOCK.SOFA && z >= 7));
+  assert.ok(props.some(({ id, z }) => [BLOCK.BED_HEAD_X, BLOCK.BED_HEAD_Z].includes(id) && z < 6));
+  assert.ok(props.some(({ id }) => id === BLOCK.DINING_TABLE));
 });

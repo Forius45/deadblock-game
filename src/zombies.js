@@ -725,7 +725,7 @@ export class ZombieManager {
       zombie.attackMotion = 1;
       const key = this.world.damageKey(bx, by, bz);
       const hits = (this.world.blockDamage.get(key) || 0) + 1;
-      const maxHits = info?.zombieHits || (b === BLOCK.GLASS ? 1 : 4);
+      const maxHits = info?.zombieHits || (info?.isWindow ? 1 : 4);
       sound.mineHit();
       this.particles.burst(new THREE.Vector3(bx + 0.5, by + 0.5, bz + 0.5), 0x8b6238, 5, 2.2);
       if (hits >= maxHits) {

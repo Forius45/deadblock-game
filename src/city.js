@@ -5,7 +5,7 @@ import { paintRealCityChunk } from './real-city.js';
 export const CITY_GROUND = 6;
 export const PROCEDURAL_CITY_VERSION = 8;
 export const REAL_CITY_VERSION = 9;
-export const CITY_GENERATOR_VERSION = REAL_CITY_VERSION;
+export const CITY_GENERATOR_VERSION = 10;
 export const ANTIGRAVITY_CITY_VERSION = 4;
 const ANTIGRAVITY_WORLD_HEIGHT = 36;
 
@@ -893,7 +893,7 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
 export function generateCityChunk(originX, originZ, setLocal, randomAt, version = CITY_GENERATOR_VERSION, registerCar) {
   if (version >= REAL_CITY_VERSION && paintRealCityChunk(originX, originZ, setLocal, CITY_GROUND, registerCar,
     (set, x, y, z, rng) => addTree(set, x, y, z, true, rng, WORLD_SIZE_Y),
-    (set, x, z, alongX) => streetWreck(set, x, z, alongX, PROCEDURAL_CITY_VERSION), randomAt)) return;
+    (set, x, z, alongX) => streetWreck(set, x, z, alongX, PROCEDURAL_CITY_VERSION), randomAt, version > REAL_CITY_VERSION)) return;
   for (let lx = 0; lx < CHUNK_SIZE; lx++) {
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
       setLocal(lx, 0, lz, BLOCK.BEDROCK);

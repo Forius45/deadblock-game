@@ -1024,6 +1024,8 @@ export class VoxelWorld {
   }
 
   propRotation(x, y, z, block) {
+    const side = BLOCK_INFO[block]?.windowSide;
+    if (side !== undefined) return side;
     if (block === BLOCK.VINES) {
       // The mesh trails down a single face, following the nearest trunk or wall.
       const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -1336,8 +1338,8 @@ export class VoxelWorld {
           if (!info) continue;
           const x = worldX0 + lx;
 
-          if (b === BLOCK.GLASS) {
-            const side = fastPropRotation(lx, y, lz, x, z, b);
+          if (info.isWindow) {
+            const side = info.windowSide ?? fastPropRotation(lx, y, lz, x, z, b);
             this.pushModel(opaque, urbanModels.window, x, y, z, side);
             this.pushWindowPane(glass, x, y, z, side);
             continue;
@@ -1531,7 +1533,7 @@ export class VoxelWorld {
       const blockId = this.getBlock(x, y, z);
       if (blockId === BLOCK.AIR || blockId === BLOCK.WATER || (solidOnly && !SOLID_LUT[blockId])) return null;
       if (skipFoliage && (blockId === BLOCK.JUNGLE_BUSH || blockId === BLOCK.VINES)) return null;
-      if (!solidOnly && (blockId === BLOCK.VINES || blockId === BLOCK.GLASS)) {
+      if (!solidOnly && (blockId === BLOCK.VINES || BLOCK_INFO[blockId]?.isWindow)) {
         const bounds = this.propBounds(x, y, z, blockId);
         let entry = distance, exit = maxDist;
         for (let axis = 0; axis < 3; axis++) {
