@@ -1494,3 +1494,103 @@ html, body {
 @media (max-width: 860px) {
   .furnace-body, .wb-body { grid-template-columns: 1fr; }
 }
+
+.vehicle-screen {
+  background: rgba(15, 20, 19, .45);
+}
+
+.vehicle-wheel {
+  --vehicle-ring: #303b37;
+  --vehicle-edge: #87918a;
+  --vehicle-ink: #eae9de;
+  --vehicle-active: #e9bd73;
+  position: relative;
+  width: min(460px, 94vw, 94vh);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid var(--vehicle-edge);
+  background: radial-gradient(circle, #172120 0 29%, transparent 29.5%),
+    repeating-conic-gradient(from -22.5deg, #96a297 0deg 0.6deg, var(--vehicle-ring) 0.6deg 45deg);
+  box-shadow: 0 0 0 5px #17212099, 0 20px 70px #0007;
+  color: var(--vehicle-ink);
+}
+
+.vehicle-choice {
+  position: absolute;
+  left: var(--wheel-x);
+  top: var(--wheel-y);
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-content: center;
+  width: 23%;
+  min-height: 12%;
+  padding: .3em .45em;
+  border: 1px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: clamp(11px, 2.45vmin, 16px);
+  text-align: center;
+  line-height: 1.15;
+  cursor: pointer;
+}
+
+.vehicle-choice:hover, .vehicle-choice:focus-visible {
+  border-color: var(--vehicle-active);
+  background: #222c26;
+  color: var(--vehicle-active);
+  outline: none;
+}
+
+.vehicle-choice[aria-pressed="true"] { color: var(--vehicle-active); }
+
+.vehicle-wheel-center {
+  position: absolute;
+  inset: 36% 34%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 7px;
+  color: #aab8af;
+  font-size: clamp(10px, 2.2vmin, 13px);
+  text-align: center;
+}
+
+.vehicle-cancel {
+  padding: .32em .45em;
+  color: var(--vehicle-ink);
+  background: #222c26;
+  border: 1px solid #495951;
+  font: inherit;
+  cursor: pointer;
+}
+
+.vehicle-cancel kbd { color: #c9ab7f; }
+
+.map-choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 12px 0;
+  color: #d7dace;
+}
+
+.map-choice select {
+  max-width: 100%;
+  padding: 5px 8px;
+  background: #232e2a;
+  color: #eae9de;
+  border: 1px solid #617269;
+  font: inherit;
+}
+
+.map-choice a { color: #cbb986; font-size: 12px; }
+
+#radar-credit {
+  margin-top: 4px;
+  color: #b6bca9;
+  font-size: 9px;
+  line-height: 1.15;
+  text-align: center;
+}

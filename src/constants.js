@@ -73,6 +73,14 @@ export const BLOCK = {
   STEEL_BEAM: 70,
   FUEL_PUMP: 71,
   GLASS_DARK: 72,
+  WATER: 73,
+  PARKING_LINE: 74,
+  BRIDGE_RAIL_X: 75,
+  BRIDGE_RAIL_Z: 76,
+  DINING_TABLE: 77,
+  CHAIR: 78,
+  SOFA: 79,
+  SHOP_COUNTER: 80,
 };
 
 const pavement = {
@@ -172,6 +180,20 @@ BLOCK_INFO[BLOCK.FUEL_PUMP] = {
 BLOCK_INFO[BLOCK.GLASS_DARK] = {
   name: 'Фасадное стекло', solid: true, transparent: true, hardness: 0.45, dropItem: null, tile: { all: 46 },
 };
+BLOCK_INFO[BLOCK.WATER] = { name: 'Вода', solid: false, transparent: true, hardness: Infinity, tile: { all: 47 } };
+BLOCK_INFO[BLOCK.PARKING_LINE] = { ...pavement, name: 'Разметка парковки', tile: { top: 48, all: 3 } };
+for (const [id, mesh] of [[BLOCK.BRIDGE_RAIL_X, 'bridge_rail_x'], [BLOCK.BRIDGE_RAIL_Z, 'bridge_rail_z']]) {
+  BLOCK_INFO[id] = { ...cityProp, name: 'Ограждение моста', tile: { all: 44 }, customMesh: mesh };
+}
+for (const [id, name, model] of [
+  [BLOCK.DINING_TABLE, 'Обеденный стол', 'dining_table'],
+  [BLOCK.CHAIR, 'Стул', 'chair'],
+  [BLOCK.SOFA, 'Диван', 'sofa'],
+  [BLOCK.SHOP_COUNTER, 'Прилавок', 'counter'],
+]) {
+  BLOCK_INFO[id] = { name, solid: true, transparent: true, hardness: 1.15, wood: true,
+    dropItem: 'planks', dropCount: 2, tile: { all: 10 }, customMesh: model };
+}
 BLOCK_INFO[BLOCK.VILLAGE_SIGN] = { name: 'Деревня ↑', solid: false, transparent: true, hardness: 1,
   tile: { all: 11 }, customMesh: 'village_sign' };
 

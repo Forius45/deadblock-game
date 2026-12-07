@@ -217,6 +217,8 @@ export class AtmosphereSystem {
 const MAP_COLORS = {
   [BLOCK.ASPHALT]: '#363940',
   [BLOCK.ASPHALT_LINE]: '#bfa038',
+  [BLOCK.PARKING_LINE]: '#b2ae92',
+  [BLOCK.WATER]: '#487278',
   [BLOCK.BRICK]: '#8a3d2f',
   [BLOCK.CONCRETE]: '#8b8e8a',
   [BLOCK.PLANKS]: '#9c7548',

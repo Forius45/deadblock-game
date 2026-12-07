@@ -218,6 +218,12 @@ const CUSTOM_PROP_MODEL = {
   lamp_post: 'lamp_post_prop',
   streetlight: 'streetlight_prop',
   fuel_pump: 'fuel_pump',
+  bridge_rail_x: 'bridge_rail',
+  bridge_rail_z: 'bridge_rail',
+  dining_table: 'dining_table',
+  chair: 'chair',
+  sofa: 'sofa',
+  counter: 'counter',
 };
 
 const MODEL_U = ((MODEL_ATLAS_TILE % ATLAS_TILES) + 0.5) / ATLAS_TILES;
@@ -1358,9 +1364,7 @@ export class VoxelWorld {
           // Upgraded Blender 3D models for survival stations & urban props when present
           const propModelName = info.customMesh ? CUSTOM_PROP_MODEL[info.customMesh] : null;
           if (propModelName && urbanModels[propModelName]) {
-            const rot = info.customMesh === 'furnace' || info.customMesh === 'workbench' || info.customMesh === 'chest' || info.customMesh === 'shelf'
-              ? ((Math.imul(x, 7) ^ Math.imul(z, 13)) & 0) // canonical orientation facing player-accessible front
-              : 0;
+            const rot = info.customMesh === 'bridge_rail_z' ? 1 : 0;
             this.pushModel(opaque, urbanModels[propModelName], x, y, z, rot);
             continue;
           }
@@ -1403,7 +1407,7 @@ export class VoxelWorld {
             const nlz = lz + fdz;
             const nb = fastBlock(nlx, nly, nlz);
 
-            if (isDarkGlass && nb === BLOCK.GLASS_DARK) continue;
+            if ((isDarkGlass && nb === BLOCK.GLASS_DARK) || (b === BLOCK.WATER && nb === BLOCK.WATER)) continue;
             if (nb !== BLOCK.AIR && !TRANSPARENT_LUT[nb]) continue;
 
             const tileIdx = tileDef[face.name] ?? tileDef.all ?? 0;
@@ -1525,7 +1529,7 @@ export class VoxelWorld {
 
     const probe = (x, y, z, normalAxis, distance) => {
       const blockId = this.getBlock(x, y, z);
-      if (blockId === BLOCK.AIR || (solidOnly && !SOLID_LUT[blockId])) return null;
+      if (blockId === BLOCK.AIR || blockId === BLOCK.WATER || (solidOnly && !SOLID_LUT[blockId])) return null;
       if (skipFoliage && (blockId === BLOCK.JUNGLE_BUSH || blockId === BLOCK.VINES)) return null;
       if (!solidOnly && (blockId === BLOCK.VINES || blockId === BLOCK.GLASS)) {
         const bounds = this.propBounds(x, y, z, blockId);

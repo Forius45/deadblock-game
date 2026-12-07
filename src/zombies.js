@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { bashableBlock, findZombieRoute } from './zombie-navigation.js';
-import { CITY_GENERATOR_VERSION, CITY_GROUND } from './city.js';
+import { PROCEDURAL_CITY_VERSION, CITY_GROUND } from './city.js';
 import { BLOCK, BLOCK_INFO } from './constants.js';
 import { createZombieTextures } from './textures.js';
 import { sound } from './audio.js';
@@ -497,7 +497,7 @@ export class ZombieManager {
         const bruteChance = isNight ? 0.16 : 0.08;
         const runnerChance = isNight ? 0.36 : 0.15;
         const variant = roll < bruteChance ? 'brute' : roll < bruteChance + runnerChance ? 'runner' : 'walker';
-        const ground = this.world.generatorVersion === CITY_GENERATOR_VERSION ? CITY_GROUND + 1 : playerPos.y;
+        const ground = this.world.generatorVersion >= PROCEDURAL_CITY_VERSION ? CITY_GROUND + 1 : playerPos.y;
         if (this.spawnZombie(sx, sz, variant, ground)) break;
       }
     }

@@ -25,7 +25,8 @@ import {
   walkAxis,
 } from './player-body.js';
 import { VoxelWorld } from './world.js';
-import { CITY_BASE, CITY_GROUND, VILLAGE, cityVersionFromSave } from './city.js';
+import { CITY_BASE, CITY_GROUND, REAL_CITY_VERSION, VILLAGE, cityVersionFromSave } from './city.js';
+import { REAL_CITY_BASE } from './real-city.js';
 import { ParticleSystem, ZombieManager } from './zombies.js';
 import { WildlifeManager } from './wildlife.js';
 import { DropManager } from './drops.js';
@@ -65,6 +66,7 @@ const el = {
   pzMoodles: document.getElementById('pz-moodles'),
   minimapBox: document.getElementById('minimap-box'),
   minimapCanvas: document.getElementById('minimap-canvas'),
+  radarCredit: document.getElementById('radar-credit'),
   hudBaseDist: document.getElementById('hud-base-dist'),
   controlsHint: document.getElementById('controls-hint'),
   hitmarker: document.getElementById('hitmarker'),
@@ -104,6 +106,11 @@ const el = {
   menuCharCreate: document.getElementById('menu-charcreate'),
   menuInventory: document.getElementById('menu-inventory'),
   menuChest: document.getElementById('menu-chest'),
+  menuVehicle: document.getElementById('menu-vehicle'),
+  vehicleActions: document.getElementById('vehicle-actions'),
+  vehicleCondition: document.getElementById('vehicle-condition'),
+  btnVehicleRepair: document.getElementById('btn-vehicle-repair'),
+  btnCloseVehicle: document.getElementById('btn-close-vehicle'),
   menuFurnace: document.getElementById('menu-furnace'),
   menuWorkbench: document.getElementById('menu-workbench'),
   menuGameover: document.getElementById('menu-gameover'),
@@ -337,6 +344,7 @@ const furnaceMgr = new FurnaceManager();
 const SHELF_SIZE = 12;
 const CAR_STORAGE = { glove: 6, trunk: 24 };
 let openStorage = null;
+let selectedVehicle = null;
 let openFurnaceKey = null;
 let furnaceInsertMode = 'auto'; // auto | input | fuel
 let workbenchCategory = 'all';
@@ -455,6 +463,7 @@ function hideAllScreens() {
   el.menuPause.classList.add('hidden');
   el.menuInventory.classList.add('hidden');
   if (el.menuChest) el.menuChest.classList.add('hidden');
+  el.menuVehicle.classList.add('hidden');
   if (el.menuFurnace) el.menuFurnace.classList.add('hidden');
   if (el.menuWorkbench) el.menuWorkbench.classList.add('hidden');
   netMenu.classList.add('hidden');
@@ -885,7 +894,100 @@ function openWorkbench() {
   setAppState('workbench');
 }
 
+const VEHICLE_ACTIONS = [
+  ['seat', 'Сесть'],
+  ['right_front', 'Правая передняя'],
+  ['right_rear', 'Правая задняя'],
+  ['glove', 'Бардачок'],
+  ['trunk', 'Багажник'],
+  ['left_rear', 'Левая задняя'],
+  ['left_front', 'Левая передняя'],
+  ['hood', 'Капот'],
+];
+
+function enterVehicle(car) {
+  if (fleet.driver || Math.abs(car.speed) > 0.65) return false;
+  fleet.driver = car;
+  car.panels = 0;
+  world.claimedParking.add(car.id);
+  if (car.fuel > 0 && car.condition > 0) {
+    car.engineOn = true;
+    sound.carStart();
+    showToast('W/S — газ • A/D — руль • F — фары • Q — сигнал • N — заглушить');
+  } else {
+    car.engineOn = false;
+    showToast(car.fuel <= 0 ? 'Бак пуст.' : 'Почините двигатель молотком и металлоломом.');
+  }
+  fleet.remember(car);
+  fleet.draw(car);
+  player.yaw = car.yaw;
+  player.pitch = player.cameraMode === 1 ? -0.26 : -0.06;
+  player.crouching = false;
+  player.reloading = null;
+  clearInput();
+  updateWeaponHUD();
+  return true;
+}
+
+function repairVehicle(car) {
+  if (inventory.countItem('metal') < 1) {
+    showToast('Для ремонта нужен 1 металлолом.');
+    return;
+  }
+  inventory.removeItem('metal', 1);
+  fleet.repair(car, 25);
+  gainSkillXp('carpentry', 18);
+  player.swingT = 0.8;
+  sound.craft();
+  particles.burst(new THREE.Vector3(car.x, car.y + 1, car.z), 0xe6b84c, 10, 2.5);
+  updateHotbarUI();
+  showToast(`Состояние машины после ремонта ${Math.round(car.condition)}%`);
+}
+
+function renderVehicleActions(car, focusAction = null) {
+  el.vehicleCondition.textContent = `Бак ${Math.round(car.fuel)}% · Кузов ${Math.round(car.condition)}%`;
+  el.btnVehicleRepair.classList.toggle('hidden',
+    !fleet.panelOpen(car, 'hood') || !inventory.getSelectedItem()?.canRepair || car.condition >= 100);
+  el.vehicleActions.replaceChildren();
+  for (const [index, [action, label]] of VEHICLE_ACTIONS.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'vehicle-choice';
+    button.dataset.vehicleAction = action;
+    const angle = index * Math.PI / 4;
+    button.style.setProperty('--wheel-x', `${50 + Math.sin(angle) * 35}%`);
+    button.style.setProperty('--wheel-y', `${50 - Math.cos(angle) * 38}%`);
+    const toggle = action !== 'seat' && action !== 'trunk' && action !== 'glove';
+    const isOpen = toggle && fleet.panelOpen(car, action);
+    if (toggle) button.setAttribute('aria-pressed', String(isOpen));
+    button.textContent = label;
+    button.setAttribute('aria-label', toggle ? `${isOpen ? 'Закрыть' : 'Открыть'} ${label.toLowerCase()}` : label);
+    button.onclick = () => {
+      if (selectedVehicle !== car || fleet.live.get(car.id) !== car) { resumePlay(); return; }
+      if (action === 'seat') {
+        if (enterVehicle(car)) resumePlay();
+      } else if (action === 'trunk' || action === 'glove') {
+        openVehicleStorage(car, action);
+      } else if (fleet.setPanel(car, action, !fleet.panelOpen(car, action))) {
+        sound.pickup();
+        renderVehicleActions(car, action);
+      }
+    };
+    el.vehicleActions.append(button);
+    if (action === focusAction) button.focus({ preventScroll: true });
+  }
+}
+
+function openVehicleMenu(car) {
+  if (Math.abs(car.speed) > 0.65) { showToast('Сначала остановите машину.'); return; }
+  selectedVehicle = car;
+  renderVehicleActions(car);
+  setAppState('vehicle');
+}
+
 function openVehicleStorage(car, compartment) {
+  if (Math.abs(car.speed) > 0.65) { showToast('Сначала остановите машину.'); return; }
+  fleet.setPanel(car, 'trunk', compartment === 'trunk');
   const title = compartment === 'glove' ? 'Бардачок' : 'Багажник';
   const key = 'car:' + car.id + ':' + compartment;
   const fresh = !chestStorage.has(key);
@@ -1051,6 +1153,10 @@ function renderCharCreate() {
 }
 
 function setAppState(nextState) {
+  if (appState === 'chest' && nextState !== 'chest' && openStorage?.compartment === 'trunk') {
+    fleet.setPanel(openStorage.car, 'trunk', false);
+  }
+  if (nextState !== 'vehicle') selectedVehicle = null;
   appState = nextState;
   hideAllScreens();
   clearInput();
@@ -1088,6 +1194,7 @@ function setAppState(nextState) {
     exitPointerLockSafe();
   } else if (nextState === 'playing') {
     el.hud.classList.remove('hidden');
+    el.radarCredit.hidden = world.generatorVersion < REAL_CITY_VERSION;
     el.clickLockBanner.classList.toggle('hidden', pointerLocked);
     el.hudKills.textContent = `Зомби убито: ${worldStats.kills}`;
     updateHotbarUI();
@@ -1106,6 +1213,10 @@ function setAppState(nextState) {
     swapSlotIdx = null;
     setInvTab(activeInvTab);
     exitPointerLockSafe();
+  } else if (nextState === 'vehicle') {
+    el.menuVehicle.classList.remove('hidden');
+    exitPointerLockSafe();
+    el.btnCloseVehicle.focus({ preventScroll: true });
   } else if (nextState === 'chest') {
     el.hud.classList.remove('hidden');
     if (el.menuChest) el.menuChest.classList.remove('hidden');
@@ -1241,8 +1352,9 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   setPlayerFace(el.faceSelect ? Number(el.faceSelect.value) : selectedFace);
   pz.reset(profId, traitArr);
   const seed = room?.seed ?? Math.floor(Math.random() * 900000) + 10000;
-  world.generate(seed, room?.blocks, 8, 8, room?.version);
-  baseWaypoint = { ...CITY_BASE };
+  const version = room?.version ?? Number(document.querySelector('#world-map').value);
+  world.generate(seed, room?.blocks, 8, 8, version);
+  baseWaypoint = { ...(world.generatorVersion >= REAL_CITY_VERSION ? REAL_CITY_BASE : CITY_BASE) };
   inventory.giveStarterKit(pz.getProfession(), pz.hasTrait('smoker'));
 
   const spawnX = Number.isFinite(room?.spawn?.x) ? room.spawn.x : 8.5;
@@ -1376,7 +1488,8 @@ function continueSavedGame() {
   worldStats.kills = data.worldStats?.kills ?? 0;
   worldStats.blocksMined = data.worldStats?.blocksMined ?? 0;
   worldStats.announcedNight = data.worldStats?.announcedNight ?? worldStats.timeOfDay > 0.72;
-  baseWaypoint = data.baseWaypoint || (world.generatorVersion >= 2 ? { ...CITY_BASE } : { x: -8, z: -8 });
+  baseWaypoint = data.baseWaypoint || (world.generatorVersion >= REAL_CITY_VERSION ? { ...REAL_CITY_BASE } :
+    world.generatorVersion >= 2 ? { ...CITY_BASE } : { x: -8, z: -8 });
 
   // Respawn some nearby zombies across the infinite world
   for (let i = 0; i < 6; i++) {
@@ -2248,6 +2361,12 @@ function handleRightClick() {
   const dir = getCameraDir();
   const hit = world.raycast(origin, dir, 5.0, false, true);
 
+  const car = fleet.aimAt(origin, dir);
+  if (car) {
+    openVehicleMenu(car);
+    return;
+  }
+
   // 1a. Toggle full 2-block-tall Minecraft Door if looking at either half!
   const item = inventory.getSelectedItem();
 
@@ -2255,18 +2374,7 @@ function handleRightClick() {
   if (item?.canRepair) {
     const repairCar = fleet.nearest(player.pos, 3.2);
     if (repairCar && repairCar.condition < 100 && (!hit || hit.dist > 2.2)) {
-      if (inventory.countItem('metal') >= 1) {
-        inventory.removeItem('metal', 1);
-        fleet.repair(repairCar, 25);
-        gainSkillXp('carpentry', 18);
-        player.swingT = 0.8;
-        sound.craft();
-        particles.burst(new THREE.Vector3(repairCar.x, repairCar.y + 1.0, repairCar.z), 0xe6b84c, 10, 2.5);
-        updateHotbarUI();
-        showToast(`Машина отремонтирована: кузов ${Math.round(repairCar.condition)}%`);
-      } else {
-        showToast('Для ремонта машины нужен 1 Металлолом!');
-      }
+      repairVehicle(repairCar);
       return;
     }
   }
@@ -2927,6 +3035,7 @@ function tick(now) {
   if (screechCooldown > 0) screechCooldown = Math.max(0, screechCooldown - dt);
   if (hornCooldown > 0) hornCooldown = Math.max(0, hornCooldown - dt);
   fleet.sync(player.pos);
+  fleet.updatePanels(dt);
   const driving = fleet.driver;
   const inControl = controlsActive && !driving;
   if (driving) {
@@ -3281,13 +3390,13 @@ function tick(now) {
   const held = inventory.getSelectedItem();
   avatar.setHeldItem(held);
 
-  const nearbyCar = driving || fleet.nearest(player.pos);
+  const aimedCar = inControl ? fleet.aimAt(origin, dir) : null;
   const targetInfo = BLOCK_INFO[target?.blockId];
   const isActionable = targetInfo && (targetInfo.isDoor || targetInfo.isBed || targetInfo.isShelf ||
     targetInfo.isChest || targetInfo.isFurnace || targetInfo.isWorkbench || targetInfo.isCrate);
-  if (nearbyCar && !driving && !isActionable) {
-    const repairPrompt = held?.canRepair && nearbyCar.condition < 100 ? ' • [ПКМ] Починить (1 металл)' : '';
-    el.targetInfo.textContent = `Enter — сесть • K — вещи • ⛽ ${Math.round(nearbyCar.fuel)}% • 🔧 ${Math.round(nearbyCar.condition)}%${repairPrompt}`;
+  if (aimedCar) {
+    selectionBox.visible = false;
+    el.targetInfo.textContent = 'ПКМ — действия с машиной';
     el.targetInfo.classList.remove('hidden');
   } else if (driving) {
     el.targetInfo.classList.add('hidden');
@@ -3402,7 +3511,7 @@ function tick(now) {
     el.hudCoords.textContent = coordsText;
   }
   const villageHint = document.querySelector('#hud-village');
-  villageHint.hidden = world.generatorVersion < 6;
+  villageHint.hidden = world.generatorVersion < 6 || world.generatorVersion >= REAL_CITY_VERSION;
   if (!villageHint.hidden) {
     const distance = Math.round(Math.hypot(VILLAGE.x - player.pos.x, VILLAGE.z - player.pos.z));
     villageHint.textContent = distance < 24 ? 'Деревня' : 'Деревня · шоссе на север · ' + distance + ' м';
@@ -3650,6 +3759,7 @@ document.addEventListener('mousemove', (e) => {
 renderer.domElement.addEventListener('mousedown', (e) => {
   if (appState !== 'playing') return;
   sound.init();
+  pointerLocked = document.pointerLockElement === renderer.domElement;
   if (!pointerLocked) {
     requestPointerLockSafe();
     return;
@@ -3679,7 +3789,7 @@ window.addEventListener('mouseup', (e) => {
 });
 
 window.addEventListener('contextmenu', (e) => {
-  if (appState === 'playing') e.preventDefault();
+  if (appState === 'playing' || appState === 'vehicle') e.preventDefault();
 });
 
 window.addEventListener('wheel', (e) => {
@@ -3697,7 +3807,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
 
   if (e.code === 'Escape') {
-    if (appState === 'inventory' || appState === 'chest' || appState === 'furnace' || appState === 'workbench' || appState === 'paused') {
+    if (appState === 'vehicle' || appState === 'inventory' || appState === 'chest' || appState === 'furnace' || appState === 'workbench' || appState === 'paused') {
       resumePlay();
     } else if (appState === 'settings') {
       setAppState(settingsReturnTo);
@@ -3770,27 +3880,7 @@ window.addEventListener('keydown', (e) => {
       showToast('Вы вышли из машины.');
     } else {
       const near = fleet.nearest(player.pos);
-      if (!near) return;
-      fleet.driver = near;
-      fleet.remember(near);
-      world.claimedParking.add(near.id);
-      if (near.fuel > 0 && near.condition > 0) {
-        near.engineOn = true;
-        sound.carStart();
-      } else {
-        near.engineOn = false;
-        showToast(near.fuel <= 0 ? 'Бак пуст — машина не заводится!' : 'Двигатель разбит — почините молотком и металлоломом!');
-      }
-      fleet.draw(near);
-      player.yaw = near.yaw;
-      player.pitch = player.cameraMode === 1 ? -0.26 : -0.06;
-      player.crouching = false;
-      player.reloading = null;
-      clearInput();
-      updateWeaponHUD();
-      if (near.engineOn) {
-        showToast('Двигатель заведён! W/S — газ • A/D — руль • F — фары • Q — сигнал • N — заглушить');
-      }
+      if (near) enterVehicle(near);
     }
     return;
   }
@@ -4229,6 +4319,24 @@ el.btnToMain.addEventListener('click', () => {
 });
 
 el.btnCloseInv.addEventListener('click', resumePlay);
+el.btnCloseVehicle.addEventListener('click', resumePlay);
+el.btnVehicleRepair.addEventListener('click', () => {
+  const car = selectedVehicle;
+  if (!car || !inventory.getSelectedItem()?.canRepair || car.condition >= 100) return;
+  repairVehicle(car);
+  renderVehicleActions(car);
+});
+el.menuVehicle.addEventListener('click', (event) => {
+  if (event.target === el.menuVehicle) resumePlay();
+});
+el.menuVehicle.addEventListener('keydown', (event) => {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.code)) return;
+  event.preventDefault();
+  const buttons = [...el.vehicleActions.querySelectorAll('button')];
+  const index = buttons.indexOf(document.activeElement);
+  const step = event.code === 'ArrowLeft' || event.code === 'ArrowUp' ? -1 : 1;
+  buttons[(index < 0 ? 0 : (index + step + buttons.length) % buttons.length)].focus();
+});
 if (el.btnCloseChest) el.btnCloseChest.addEventListener('click', resumePlay);
 if (el.btnCloseFurnace) el.btnCloseFurnace.addEventListener('click', resumePlay);
 if (el.btnCloseWorkbench) el.btnCloseWorkbench.addEventListener('click', resumePlay);

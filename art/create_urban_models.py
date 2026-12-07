@@ -424,24 +424,50 @@ def drivable_cars():
 
         model(f'car_{variant}_paint')
         box('Front apron', (0.0, 0.57, -1.69), (1.70, 0.34, 0.34), 'paint_low', 0.03)
-        box('Door lower', (0.0, 0.57, 0.0), (1.72, 0.38, 1.62), 'paint_low', 0.03)
-        box('Rear apron', (0.0, 0.57, 1.69), (1.70, 0.34, 0.34), 'paint_low', 0.03)
-        box('Beltline', (0.0, 0.84, 0.0), (1.74, 0.22, 3.74), 'paint_mid', 0.035)
-        sloping_panel('Sloped hood', (-0.82, -1.84), (0.82, -0.60), (0.91, 0.91, 1.02, 1.02), 'paint_top', 0.09)
-        box('Hood ridge', (0.0, 1.02, -1.16), (0.78, 0.05, 0.96), 'paint_mid', 0.015)
-        if not is_wagon:
-            trunk_z0 = 1.32 if is_hatch else 1.06
-            sloping_panel('Trunk lid', (-0.82, trunk_z0), (0.82, 1.84), (1.03, 1.03, 0.94, 0.94), 'paint_top', 0.09)
+        box('Cabin floor', (0.0, 0.53, 0.04), (1.66, 0.13, 1.99), 'paint_low', 0.02)
+        box('Rear apron', (0.0, 0.60, 1.75), (1.70, 0.65, 0.23), 'paint_low', 0.025)
+        for side in (-1, 1):
+            box('Front fender', (side * 0.79, 0.79, -1.26), (0.16, 0.41, 1.26), 'paint_mid', 0.02)
+            box('Rear fender', (side * 0.79, 0.78, 1.48), (0.16, 0.38, 0.83), 'paint_mid', 0.02)
+            box('Rocker sill', (side * 0.82, 0.56, 0.20), (0.14, 0.13, 1.82), 'paint_low', 0.015)
         box('Roof main', (0.0, 1.67, roof_z), (1.48, 0.11, roof_len), 'paint_top', 0.032)
         box('Roof crown', (0.0, 1.72, roof_z), (1.28, 0.04, roof_len - 0.24), 'paint_top')
 
         for side in (-1, 1):
             x = side * 0.76
-            box('Door top rail', (x, 0.96, roof_z), (0.14, 0.14, roof_len + 0.14), 'paint_mid', 0.02)
+            box('Roof drip rail', (x, 1.63, roof_z), (0.07, 0.065, roof_len), 'paint_mid', 0.014)
             box('A pillar', (x, 1.32, -0.64), (0.085, 0.70, 0.095), 'paint_mid', 0.014, rot=(0.24, 0.0, 0.0))
             box('B pillar', (x, 1.32, 0.24), (0.085, 0.64, 0.095), 'paint_mid')
             rear_tilt = 0.08 if is_wagon else (0.24 if is_hatch else 0.18)
             box('C pillar', (x, 1.32, rear_pillar_z + 0.04), (0.095, 0.68, 0.11), 'paint_mid', 0.014, rot=(-rear_tilt, 0.0, 0.0))
+
+        model(f'car_trunk_{variant}')
+        if is_wagon or is_hatch:
+            edge = 1.84 if is_wagon else 1.74
+            for side in (-1, 1):
+                box('Tailgate side', (side * 0.72, 1.30, edge - 0.11), (0.105, 0.57, 0.23),
+                    'paint_mid', 0.016, rot=(-0.26, 0.0, 0.0))
+            box('Tailgate lower', (0.0, 0.94, edge - 0.05), (1.58, 0.30, 0.16), 'paint_top', 0.025)
+        else:
+            sloping_panel('Trunk lid', (-0.82, 1.04), (0.82, 1.85), (1.03, 1.03, 0.94, 0.94), 'paint_top', 0.07)
+        box('Release grip', (0.0, 0.97, 1.81), (0.29, 0.035, 0.06), 'trim', 0.008)
+
+    model('car_hood')
+    sloping_panel('Hood skin', (-0.82, -1.84), (0.82, -0.60), (0.91, 0.91, 1.02, 1.02), 'paint_top', 0.065)
+    box('Hood ridge', (0.0, 1.02, -1.16), (0.78, 0.045, 0.96), 'paint_mid', 0.015)
+
+    for side in (-1, 1):
+        for name, start, end in (('front', -0.64, 0.24), ('rear', 0.27, 1.08)):
+            model(f'car_door_{"left" if side < 0 else "right"}_{name}')
+            z = (start + end) / 2
+            box('Door panel', (side * 0.805, 0.805, z), (0.14, 0.42, end - start), 'paint_mid', 0.024)
+            box('Weatherstrip', (side * 0.765, 1.025, z), (0.085, 0.048, end - start), 'trim', 0.01)
+            box('Interior card', (side * 0.721, 0.81, z), (0.052, 0.28, end - start - 0.11), 'interior', 0.013)
+            box('Door handle', (side * 0.89, 0.939, end - 0.15), (0.039, 0.042, 0.14), 'chrome', 0.01)
+            box('Door sill trim', (side * 0.884, 0.671, z), (0.032, 0.055, end - start - 0.04), 'trim')
+            box('Glass frame top', (side * 0.746, 1.567, z), (0.048, 0.052, end - start - 0.046), 'trim')
+            if name == 'front':
+                box('Mirror pod', (side * 0.95, 1.13, start + 0.12), (0.16, 0.105, 0.12), 'black', 0.018)
 
     model('car_base_trim')
     box('Chassis spine', (0.0, 0.36, 0.0), (1.06, 0.22, 3.54), 'black')
@@ -455,6 +481,12 @@ def drivable_cars():
     box('Front plate', (0.0, 0.56, -1.915), (0.34, 0.11, 0.028), 'plate')
     box('Rear plate', (0.0, 0.67, 1.885), (0.36, 0.12, 0.028), 'plate')
     cylinder('Exhaust', (0.52, 0.33, 1.90), 0.052, 0.20, 'chrome', axis='z', sides=8)
+    box('Engine cradle', (0.0, 0.58, -1.23), (1.42, 0.19, 1.05), 'black')
+    box('Engine block', (0.04, 0.76, -1.20), (0.79, 0.29, 0.61), 'steel', 0.035)
+    box('Valve cover', (-0.02, 0.91, -1.24), (0.64, 0.12, 0.40), 'trim', 0.025)
+    box('Battery', (0.54, 0.77, -1.58), (0.28, 0.24, 0.25), 'rubber', 0.02)
+    box('Radiator', (0.0, 0.74, -1.67), (1.24, 0.22, 0.085), 'metal')
+    box('Trunk well', (0.0, 0.63, 1.36), (1.44, 0.13, 0.76), 'upholstery', 0.02)
     box('Dashboard', (0.0, 1.02, -0.64), (1.48, 0.22, 0.28), 'black', 0.02)
     box('Dash hood', (-0.37, 1.14, -0.60), (0.46, 0.08, 0.22), 'trim', 0.015)
     box('Gauge cluster', (-0.37, 1.08, -0.51), (0.40, 0.11, 0.04), 'dash_glow')
@@ -470,11 +502,6 @@ def drivable_cars():
             box('Arch top', (side * 0.855, 0.73, wz), (0.085, 0.065, 0.54), 'trim', 0.012)
             box('Arch front', (side * 0.855, 0.64, wz - 0.32), (0.08, 0.18, 0.07), 'trim', 0.0, rot=(-0.45, 0.0, 0.0))
             box('Arch back', (side * 0.855, 0.64, wz + 0.32), (0.08, 0.18, 0.07), 'trim', 0.0, rot=(0.45, 0.0, 0.0))
-        box('Side trim', (side * 0.875, 0.64, 0.0), (0.04, 0.06, 1.58), 'trim')
-        box('Mirror', (side * 0.95, 1.13, -0.52), (0.16, 0.105, 0.12), 'black', 0.018)
-        box('Mirror arm', (side * 0.84, 1.11, -0.52), (0.11, 0.045, 0.055), 'trim')
-        box('Handle front', (side * 0.88, 0.92, 0.06), (0.042, 0.042, 0.14), 'chrome')
-        box('Handle rear', (side * 0.88, 0.92, 0.74), (0.042, 0.042, 0.14), 'chrome')
         box('Seat cushion', (side * 0.39, 0.78, 0.04), (0.48, 0.20, 0.48), 'interior', 0.028)
         box('Seat backrest', (side * 0.39, 1.07, 0.24), (0.46, 0.42, 0.15), 'upholstery', 0.026)
         box('Headrest', (side * 0.39, 1.35, 0.25), (0.26, 0.17, 0.12), 'upholstery', 0.02)
@@ -652,6 +679,47 @@ def survival_props():
 
 # ==================== 5. SCULPTED BLENDER WILDLIFE ====================
 
+def city_furniture():
+    model('dining_table')
+    box('Tabletop', (0.5, 0.74, 0.5), (0.91, 0.105, 0.76), 'wood_light', 0.025)
+    for x in (0.19, 0.81):
+        for z in (0.23, 0.77):
+            box('Table leg', (x, 0.34, z), (0.08, 0.68, 0.08), 'wood_dark', 0.01)
+    box('Place mat', (0.69, 0.80, 0.51), (0.27, 0.014, 0.38), 'fabric_shade')
+    cylinder('Plate', (0.67, 0.815, 0.54), 0.105, 0.018, 'fabric', axis='y', sides=12)
+
+    model('chair')
+    box('Seat', (0.5, 0.44, 0.51), (0.59, 0.092, 0.56), 'wood_light', 0.028)
+    for x in (0.28, 0.72):
+        for z in (0.30, 0.72):
+            box('Chair leg', (x, 0.22, z), (0.07, 0.44, 0.07), 'wood_dark')
+        box('Back support', (x, 0.66, 0.73), (0.065, 0.48, 0.065), 'wood_dark')
+    box('Backrest', (0.5, 0.81, 0.73), (0.58, 0.17, 0.07), 'wood', 0.018)
+
+    model('sofa')
+    box('Base', (0.5, 0.26, 0.56), (0.96, 0.35, 0.80), 'interior', 0.048)
+    for x in (0.28, 0.71):
+        box('Cushion', (x, 0.48, 0.47), (0.40, 0.16, 0.49), 'upholstery', 0.028)
+    for x in (0.09, 0.91):
+        box('Armrest', (x, 0.55, 0.52), (0.14, 0.24, 0.67), 'interior', 0.036)
+    box('Back cushion', (0.5, 0.67, 0.83), (0.88, 0.39, 0.23), 'upholstery', 0.05)
+    box('Folded throw', (0.30, 0.58, 0.45), (0.24, 0.06, 0.31), 'blanket', 0.018)
+
+    model('counter')
+    box('Cabinet', (0.50, 0.44, 0.53), (0.94, 0.82, 0.67), 'wood_dark', 0.016)
+    box('Countertop', (0.50, 0.89, 0.51), (0.98, 0.10, 0.78), 'stone_dark', 0.018)
+    for x in (0.27, 0.73):
+        box('Door', (x, 0.50, 0.183), (0.42, 0.62, 0.055), 'wood', 0.012)
+        box('Knob', (x + (0.12 if x < .5 else -.12), 0.57, 0.14), (0.047, 0.045, 0.045), 'chrome')
+    box('Register base', (0.70, 0.96, 0.61), (0.34, 0.10, 0.29), 'black', 0.015)
+    box('Register display', (0.70, 1.07, 0.71), (0.27, 0.12, 0.065), 'dash_glow')
+
+    model('bridge_rail')
+    for x in (0.15, 0.83):
+        box('Post', (x, 0.51, 0.5), (0.082, 1.0, 0.082), 'stone_dark', 0.01)
+    for y in (0.39, 0.92):
+        box('Handrail', (0.5, y, 0.5), (1.0, 0.079, 0.075), 'steel', 0.012)
+
 def wildlife_models():
     """Sculpted low-poly Blender deer (stag & doe), wild boar, and forest rabbit!"""
     for kind in ('deer_stag', 'deer_doe'):
@@ -770,6 +838,7 @@ if __name__ == '__main__':
     steering_wheel()
     drivable_cars()
     survival_props()
+    city_furniture()
     wildlife_models()
     bpy.context.view_layer.update()
     export_models()
@@ -784,6 +853,19 @@ if __name__ == '__main__':
         'furnace_prop': (2.2, 0, 0),
         'furnace_fire': (2.2, 0, 0),
         'workbench_prop': (3.5, 0, 0),
+        'dining_table': (2.2, 0, -2.0),
+        'chair': (3.5, 0, -2.0),
+        'sofa': (4.8, 0, -2.0),
+        'counter': (6.1, 0, -2.0),
+        'bridge_rail': (6.15, 0, -3.4),
+        'car_hood': (-1.2, 0, 4.5),
+        'car_trunk_wagon': (-1.2, 0, 4.5),
+        'car_trunk_sedan': (-4.2, 0, 4.5),
+        'car_trunk_hatch': (1.4, 0, 4.5),
+        'car_door_left_front': (-1.2, 0, 4.5),
+        'car_door_left_rear': (-1.2, 0, 4.5),
+        'car_door_right_front': (-1.2, 0, 4.5),
+        'car_door_right_rear': (-1.2, 0, 4.5),
         'chest_prop': (4.8, 0, 0),
         'shelf_prop': (6.1, 0, 0),
         'bed_head_prop': (2.2, 0, 2.2),

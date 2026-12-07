@@ -14,6 +14,21 @@ const PAINT_PALETTE = [
 const VARIANTS = ['sedan', 'wagon', 'hatch'];
 const bodyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const bodies = new Map();
+const panelMeshes = new Map();
+const aimBounds = new THREE.Box3(new THREE.Vector3(-0.94, 0.30, -1.97), new THREE.Vector3(0.94, 1.77, 1.97));
+const carAimRay = new THREE.Ray();
+const carAimHit = new THREE.Vector3();
+
+const PANEL_SPECS = {
+  hood: { bit: 1, axis: 'x', open: 1.03 },
+  trunk: { bit: 2, axis: 'x', open: -1.03 },
+  left_front: { bit: 4, axis: 'y', open: -1.07 },
+  right_front: { bit: 8, axis: 'y', open: 1.07 },
+  left_rear: { bit: 16, axis: 'y', open: -1.07 },
+  right_rear: { bit: 32, axis: 'y', open: 1.07 },
+};
+const ALL_PANELS = 63;
+const PANEL_ENTRIES = Object.entries(PANEL_SPECS);
 let wheelGeometry;
 let steeringWheelGeometry;
 
@@ -66,6 +81,26 @@ const sideGlassGeo = new THREE.PlaneGeometry(0.76, 0.54);
 const lampGeo = new THREE.BoxGeometry(0.32, 0.15, 0.05);
 const reverseLampGeo = new THREE.BoxGeometry(0.14, 0.10, 0.05);
 
+function makePanel(parent, modelName, color, x, y, z) {
+  const key = `${modelName}:${color}`;
+  if (!panelMeshes.has(key)) panelMeshes.set(key, geometryFromModel(urbanModels[modelName], color));
+  const hinge = new THREE.Group();
+  hinge.position.set(x, y, z);
+  const surface = new THREE.Mesh(panelMeshes.get(key), bodyMaterial);
+  surface.position.set(-x, -y, -z);
+  surface.castShadow = true;
+  surface.receiveShadow = true;
+  hinge.add(surface);
+  parent.add(hinge);
+  return hinge;
+}
+
+function attachGlass(parent, geometry, x, y, z, pitch, yaw = 0) {
+  const pane = new THREE.Mesh(geometry, glassMaterial);
+  pane.position.set(x, y, z);
+  pane.rotation.set(pitch, yaw, 0);
+  parent.add(pane);
+}
 function makeCarMesh(car) {
   const h = carHash(car.id);
   const color = PAINT_PALETTE[h % PAINT_PALETTE.length];
@@ -107,29 +142,26 @@ function makeCarMesh(car) {
   steeringWheel.rotation.x = 0.36;
   group.add(steeringWheel);
 
-  // Cabin glass: front windshield, rear glass, and left/right side windows
-  const frontWin = new THREE.Mesh(frontGlassGeo, glassMaterial);
-  frontWin.position.set(0, 1.33, -0.66);
-  frontWin.rotation.x = -0.22;
-  group.add(frontWin);
-
-  const rearZ = variant === 'wagon' ? 1.56 : variant === 'hatch' ? 1.34 : 1.04;
-  const rearTilt = variant === 'wagon' ? 0.08 : variant === 'hatch' ? 0.24 : 0.16;
-  const rearWin = new THREE.Mesh(rearGlassGeo, glassMaterial);
-  rearWin.position.set(0, 1.33, rearZ);
-  rearWin.rotation.x = rearTilt;
-  group.add(rearWin);
+  const rearZ = variant === 'wagon' ? 1.56 : variant === 'hatch' ? 1.42 : 1.04;
+  const rearTilt = variant === 'wagon' ? 0.18 : variant === 'hatch' ? 0.24 : 0.16;
+  const trunkY = variant === 'sedan' ? 1.03 : 1.62;
+  const trunkZ = variant === 'sedan' ? 1.04 : rearZ - 0.19;
+  const panels = {
+    hood: makePanel(group, 'car_hood', color, 0, 1.02, -0.60),
+    trunk: makePanel(group, `car_trunk_${variant}`, color, 0, trunkY, trunkZ),
+  };
+  attachGlass(group, frontGlassGeo, 0, 1.33, -0.66, -0.22);
+  if (variant === 'sedan') attachGlass(group, rearGlassGeo, 0, 1.33, rearZ, rearTilt);
+  else attachGlass(panels.trunk, rearGlassGeo, 0, 1.33 - trunkY, rearZ - trunkZ, rearTilt);
 
   for (const side of [-1, 1]) {
-    const frontSide = new THREE.Mesh(sideGlassGeo, glassMaterial);
-    frontSide.position.set(side * 0.76, 1.32, -0.19);
-    frontSide.rotation.y = Math.PI / 2;
-    group.add(frontSide);
-
-    const backSide = new THREE.Mesh(sideGlassGeo, glassMaterial);
-    backSide.position.set(side * 0.76, 1.32, variant === 'wagon' ? 0.62 : 0.63);
-    backSide.rotation.y = Math.PI / 2;
-    group.add(backSide);
+    const name = side < 0 ? 'left' : 'right';
+    for (const [part, hingeZ, windowZ] of [['front', -0.64, -0.2], ['rear', 0.27, 0.675]]) {
+      const key = `${name}_${part}`;
+      const hinge = makePanel(group, `car_door_${key}`, color, side * 0.805, 0.95, hingeZ);
+      panels[key] = hinge;
+      attachGlass(hinge, sideGlassGeo, side * -0.041, 0.37, windowZ - hingeZ, 0, Math.PI / 2);
+    }
   }
 
   // Working headlights, taillights/brake lights, and reverse lights
@@ -155,6 +187,7 @@ function makeCarMesh(car) {
 
   group.userData = {
     variant,
+    panels,
     wheelMeshes,
     frontPivots,
     steeringWheel,
@@ -191,6 +224,7 @@ function defaultCarStats(id) {
     fuel: 48 + (h % 48), // 48..95% fuel
     condition: 74 + ((h >> 3) % 25), // 74..98% body/engine health
     engineOn: false,
+    panels: 0,
     headlights: false,
     steerAngle: 0,
     braking: false,
@@ -255,6 +289,7 @@ export class VehicleFleet {
       this.live.set(car.id, car);
       this.scene.add(car.mesh);
       this.draw(car);
+      this.drawPanels(car, 1);
     };
     for (const car of this.live.values())
       if (car !== this.driver && !near(car)) {
@@ -299,7 +334,7 @@ export class VehicleFleet {
   }
 
   remember(car) {
-    const { id, x, y, z, yaw, fuel, condition, headlights } = car;
+    const { id, x, y, z, yaw, fuel, condition, headlights, panels } = car;
     this.moved.set(id, {
       id,
       x,
@@ -309,6 +344,7 @@ export class VehicleFleet {
       fuel: Math.round(fuel * 10) / 10,
       condition: Math.round(condition),
       headlights: Boolean(headlights),
+      panels,
     });
   }
 
@@ -319,6 +355,7 @@ export class VehicleFleet {
         if (Number.isFinite(car.fuel)) clean.fuel = THREE.MathUtils.clamp(car.fuel, 0, 100);
         if (Number.isFinite(car.condition)) clean.condition = THREE.MathUtils.clamp(car.condition, 0, 100);
         if (typeof car.headlights === 'boolean') clean.headlights = car.headlights;
+        if (Number.isInteger(car.panels)) clean.panels = car.panels & ALL_PANELS;
         this.moved.set(car.id, clean);
       }
     }
@@ -332,6 +369,54 @@ export class VehicleFleet {
 
   serialize() {
     return { moved: [...this.moved.values()], driver: this.driver?.id || null };
+  }
+
+  aimAt(origin, direction, maxRange = 4.5) {
+    let candidate = null;
+    let closest = maxRange;
+    for (const car of this.live.values()) {
+      if (car === this.driver || Math.abs(car.x - origin.x) > maxRange + 2.2 ||
+          Math.abs(car.z - origin.z) > maxRange + 2.2) continue;
+      const cos = Math.cos(car.yaw);
+      const sin = Math.sin(car.yaw);
+      const dx = origin.x - car.x;
+      const dz = origin.z - car.z;
+      carAimRay.origin.set(dx * cos - dz * sin, origin.y - car.y, dx * sin + dz * cos);
+      carAimRay.direction.set(direction.x * cos - direction.z * sin, direction.y, direction.x * sin + direction.z * cos);
+      if (!carAimRay.intersectBox(aimBounds, carAimHit)) continue;
+      const distance = carAimRay.origin.distanceTo(carAimHit);
+      if (distance >= closest) continue;
+      closest = distance;
+      candidate = car;
+    }
+    return candidate && !this.world.raycast(origin, direction, closest, true) ? candidate : null;
+  }
+
+  panelOpen(car, name) {
+    return Boolean(car.panels & PANEL_SPECS[name]?.bit);
+  }
+
+  setPanel(car, name, open) {
+    const spec = PANEL_SPECS[name];
+    if (!spec || Math.abs(car.speed) > 0.65 || this.live.get(car.id) !== car) return false;
+    car.panels = open ? car.panels | spec.bit : car.panels & ~spec.bit;
+    this.remember(car);
+    return true;
+  }
+
+  drawPanels(car, blend) {
+    for (const [name, spec] of PANEL_ENTRIES) {
+      const rotation = car.mesh.userData.panels[name].rotation;
+      const angle = car.panels & spec.bit ? spec.open : 0;
+      const current = rotation[spec.axis];
+      if (current !== angle) rotation[spec.axis] = Math.abs(current - angle) < 0.001 ? angle :
+        THREE.MathUtils.lerp(current, angle, blend);
+    }
+  }
+
+  updatePanels(dt) {
+    const blend = 1 - Math.exp(-dt * 11);
+    for (const car of this.live.values()) this.drawPanels(car, blend);
   }
 
   nearest(position, maxRange = 3.2) {

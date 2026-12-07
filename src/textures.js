@@ -1039,6 +1039,27 @@ export function createBlockAtlas() {
     c.fillRect(4, 30, S - 8, 4);
   });
 
+  drawTile(ctx, 47, (c, r, S) => {
+    c.fillStyle = '#40646a';
+    c.fillRect(0, 0, S, S);
+    for (let i = 0; i < 140; i++) {
+      const px = Math.floor(r() * S);
+      const py = Math.floor(r() * S);
+      c.fillStyle = i % 3 ? '#4d7174' : '#355458';
+      c.fillRect(px, py, 2 + Math.floor(r() * 12), 1 + Math.floor(r() * 2));
+    }
+  });
+
+  drawTile(ctx, 48, (c, r, S) => {
+    c.drawImage(canvas, 3 * TILE_PX, 0, TILE_PX, TILE_PX, 0, 0, S, S);
+    c.fillStyle = '#c9c7aa';
+    c.fillRect(S * 0.41, 0, S * 0.17, S);
+    for (let i = 0; i < 32; i++) {
+      c.fillStyle = r() < .5 ? '#7e7e69' : '#aaab92';
+      c.fillRect(S * (0.41 + r() * 0.15), r() * S, 1 + r() * 4, 1 + r() * 3);
+    }
+  });
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.NearestFilter;

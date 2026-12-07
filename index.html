@@ -36,6 +36,7 @@
           <span id="hud-base-dist">База [B]: —</span>
         </div>
         <canvas id="minimap-canvas" width="136" height="136"></canvas>
+        <div id="radar-credit" hidden>© OpenStreetMap contributors</div>
       </div>
       <div id="controls-hint">
         <div class="hint-title">УПРАВЛЕНИЕ [H — скрыть]</div>
@@ -46,7 +47,7 @@
         <div><b>Enter</b> — сесть / выйти • <b>N</b> — двиг. • <b>F</b> — фары • <b>Q</b> — сигнал</div>
         <div><b>Пробел</b> — тормоз • <b>F5</b> — вид (1-е/3-е/лицо) • <b>U</b> — лицо</div>
         <div><b>J</b> — подобрать • <b>E</b> — крафт • <b>T</b> — тело • <b>R/B/M</b></div>
-        <div><b>K</b> — бардачок и багажник припаркованной машины</div>
+        <div><b>ПКМ по машине</b> — круговое меню • <b>K</b> — вещи</div>
       </div>
     </div>
 
@@ -327,6 +328,14 @@
           <option value="5">В кепке</option>
         </select>
       </div>
+      <div class="map-choice">
+        <label for="world-map">Карта</label>
+        <select id="world-map">
+          <option value="9">Екатеринбург — центр</option>
+          <option value="8">Процедурный город</option>
+        </select>
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+      </div>
       <div class="char-footer">
         <button id="btn-char-back" class="btn">Назад</button>
         <button id="btn-char-start" class="btn primary">Начать выживание</button>
@@ -394,6 +403,17 @@
   </div>
 
   <!-- CHEST STORAGE MODAL -->
+  <div id="menu-vehicle" class="screen vehicle-screen hidden">
+    <div class="vehicle-wheel" role="dialog" aria-modal="true" aria-label="Действия с машиной">
+      <div id="vehicle-actions"></div>
+      <div class="vehicle-wheel-center">
+        <span id="vehicle-condition"></span>
+        <button id="btn-vehicle-repair" class="btn small hidden" type="button">Починить</button>
+        <button id="btn-close-vehicle" class="vehicle-cancel" type="button">Закрыть <kbd>Esc</kbd></button>
+      </div>
+    </div>
+  </div>
+
   <div id="menu-chest" class="screen hidden">
     <div class="panel inv-panel chest-panel">
       <div class="inv-header">

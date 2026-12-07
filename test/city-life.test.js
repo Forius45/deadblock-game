@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { cityVersionFromSave } from '../src/city.js';
+import { cityVersionFromSave, PROCEDURAL_CITY_VERSION, REAL_CITY_VERSION } from '../src/city.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { BLOCK, BLOCK_INFO } from '../src/constants.js';
@@ -16,6 +16,7 @@ function city(seed = 42019) {
   const scene = new THREE.Scene();
   const world = new VoxelWorld(scene, new THREE.Texture());
   world.seed = seed;
+  world.generatorVersion = PROCEDURAL_CITY_VERSION;
   for (let x = -1; x <= 2; x++) for (let z = -1; z <= 2; z++) world.generateChunkData(x, z);
   return { world, scene };
 }
@@ -379,4 +380,77 @@ test('v8 city generates new landmark buildings and full-scale 2-wide realistic w
   world.breakWreck(9, 7, 12);
   assert.equal(world.getBlock(9, 7, 12), BLOCK.AIR);
   assert.equal(world.getBlock(9, 7, 13), BLOCK.AIR);
+});
+
+test('a car under the crosshair can open separate Blender panels, while a wall blocks interaction', () => {
+  const scene = new THREE.Scene();
+  const world = new VoxelWorld(scene, new THREE.Texture());
+  world.generatorVersion = REAL_CITY_VERSION;
+  world.generateChunkData(0, 0);
+  const position = new THREE.Vector3(8.5, 7, 8.5);
+  const eye = new THREE.Vector3(8.5, 8.5, 8.5);
+  const fleet = new VehicleFleet(scene, world);
+  fleet.sync(position, true);
+  const car = fleet.live.get('11,12');
+  const direction = new THREE.Vector3(car.x, 8.1, car.z).sub(eye).normalize();
+
+  assert.equal(fleet.aimAt(eye, direction), car);
+  world.setBlock(9, 8, 10, BLOCK.BRICK);
+  assert.equal(fleet.aimAt(eye, direction), null);
+  world.setBlock(9, 8, 10, BLOCK.AIR);
+
+  for (const [part, axis] of [['hood', 'x'], ['trunk', 'x'], ['left_front', 'y'],
+    ['right_front', 'y'], ['left_rear', 'y'], ['right_rear', 'y']]) {
+    assert.equal(fleet.setPanel(car, part, true), true);
+    fleet.updatePanels(1);
+    assert.ok(Math.abs(car.mesh.userData.panels[part].rotation[axis]) > 0.9);
+  }
+  car.speed = 2;
+  assert.equal(fleet.setPanel(car, 'hood', false), false);
+  const saved = fleet.serialize();
+  fleet.clear();
+  fleet.restore(saved, position);
+  const restored = fleet.live.get(car.id);
+  assert.ok(fleet.panelOpen(restored, 'hood') && fleet.panelOpen(restored, 'trunk'));
+});
+
+test('the real city places a continuous Stone Bridge over the Iset with markings and parked vehicles nearby', () => {
+  const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  world.generatorVersion = REAL_CITY_VERSION;
+  for (let cx = -7; cx <= 8; cx++) for (let cz = -6; cz <= 6; cz++) world.generateChunkData(cx, cz);
+  for (let x = 108; x <= 123; x++) {
+    const z = Math.floor(88.9 - (x - 107.7) * 3.2 / 15.8);
+    assert.ok([BLOCK.ASPHALT, BLOCK.ASPHALT_LINE].includes(world.getBlock(x, 6, z)), `bridge gap at ${x},${z}`);
+    assert.equal(world.getBlock(x, 7, z), BLOCK.AIR);
+  }
+  assert.equal(world.getBlock(115, 5, 87), BLOCK.WATER);
+  assert.equal(world.getBlock(115, 6, 93), BLOCK.AIR);
+  const chunks = [...world.chunkData.values()];
+  assert.ok(chunks.some(chunk => chunk.blocks.includes(BLOCK.BRIDGE_RAIL_X)));
+  assert.ok(chunks.some(chunk => chunk.blocks.includes(BLOCK.PARKING_LINE)));
+  assert.ok(chunks.some(chunk => chunk.blocks.includes(BLOCK.WRECK_HOOD_X) || chunk.blocks.includes(BLOCK.WRECK_HOOD_Z)));
+  assert.ok(chunks.flatMap(chunk => chunk.parking).filter(car => car.id !== '11,12').length >= 5);
+});
+
+test('the mapped Passage shopping center has an entrance, usable stairs, and furnished levels', () => {
+  const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  world.generatorVersion = REAL_CITY_VERSION;
+  for (let cx = -6; cx <= -4; cx++) for (let cz = 0; cz <= 2; cz++) world.generateChunkData(cx, cz);
+  assert.equal(world.getBlock(-57, 7, 20), BLOCK.DOOR_CLOSED);
+  assert.equal(world.getBlock(-57, 8, 20), BLOCK.DOOR_TOP_CLOSED);
+  assert.ok([-1, 1].some(sign =>
+    !world.isSolid(-57 + sign, 7, 20) && !world.isSolid(-57 - sign, 7, 20) ||
+    !world.isSolid(-57, 7, 20 + sign) && !world.isSolid(-57, 7, 20 - sign)));
+  assert.ok(world.getSurfaceY(-70, 18) >= 30);
+
+  const walker = { pos: new THREE.Vector3(-68.55, 7.001, 6.5), onGround: true };
+  for (let i = 0; i < 80; i++) walkAxis(world, walker, 'x', 0.075, () => false);
+  assert.ok(walker.pos.y >= 11 && walker.pos.x > -64);
+
+  const chunks = [...world.chunkData.values()];
+  assert.ok(chunks.some(chunk => chunk.blocks.includes(BLOCK.SHOP_COUNTER)));
+  assert.ok(chunks.some(chunk => chunk.blocks.includes(BLOCK.SHELF)));
+  const other = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  for (const { cx, cz } of [...chunks].reverse()) other.generateChunkData(cx, cz);
+  for (const { cx, cz, blocks } of chunks) assert.deepEqual(blocks, other.chunkData.get(`${cx},${cz}`).blocks);
 });

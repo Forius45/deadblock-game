@@ -7,7 +7,7 @@ import { INVENTORY_SIZE, Inventory } from '../src/inventory.js';
 import { VoxelWorld } from '../src/world.js';
 import { ZombieManager } from '../src/zombies.js';
 import { ZomboidState } from '../src/zomboid.js';
-import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND } from '../src/city.js';
+import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND, PROCEDURAL_CITY_VERSION } from '../src/city.js';
 import { findZombieRoute } from '../src/zombie-navigation.js';
 import { FurnaceManager } from '../src/stations.js';
 import { loadSettings, parseSaveGame } from '../src/save.js';
@@ -216,6 +216,7 @@ test('a ray along a voxel face sees solids on either side of the seam', () => {
 test('city chunks join the same street grid and generate the same lots regardless of load order', () => {
   const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
   const other = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  world.generatorVersion = other.generatorVersion = PROCEDURAL_CITY_VERSION;
   for (const [x, z] of [[0, 0], [0, 1], [1, 1], [2, 1]]) world.generateChunkData(x, z);
   for (const [x, z] of [[2, 1], [1, 1], [0, 1], [0, 0]]) other.generateChunkData(x, z);
   for (const [key, chunk] of world.chunkData) assert.deepEqual(chunk.blocks, other.chunkData.get(key).blocks);
