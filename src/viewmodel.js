@@ -59,11 +59,11 @@ export class ViewModel3D {
     this.camera.updateProjectionMatrix();
   }
 
-  setLighting(dayFactor, daylight, flashlightOn) {
-    const bounce = flashlightOn ? 1 - daylight : 0;
+  setLighting(dayFactor, daylight, flashlightOn, nearbyGlow) {
+    const bounce = Math.max(nearbyGlow, flashlightOn ? 1 - daylight : 0);
     this.hemi.intensity = (0.55 + dayFactor * 0.55) * daylight + bounce * 0.32;
     this.dirLight.intensity = (0.65 + dayFactor * 0.65) * daylight + bounce * 0.35;
-    this.root.visible = daylight > 0.02 || flashlightOn;
+    this.root.visible = daylight > 0.02 || bounce > 0.04;
   }
 
   addBox(parent, w, h, d, x, y, z, colorOrMat, rx = 0, ry = 0, rz = 0) {

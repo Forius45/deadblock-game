@@ -286,10 +286,26 @@ export class DropManager {
       }
       if (pullDirection) {
         if (manual || dist < COLLECT_RADIUS) {
+          if (d.roomDropId) {
+            const count = Math.min(d.count, inventory.remainingCapacity(d.itemId));
+            this.onRoomDropPickup?.(d.roomDropId, count, (granted) => {
+              const picked = inventory.addItem(granted.itemId, granted.count, granted.ammo);
+              if (picked > 0) {
+                sound.pickup();
+                onPickedUp?.(granted.itemId, picked, d.notify);
+              }
+              // Space may have been used by another pickup while the request was in flight.
+              if (picked < granted.count) {
+                this.spawn(granted.itemId, granted.count - picked, d.pos.x, d.pos.y, d.pos.z, {
+                  ammo: granted.ammo, notify: d.notify, throwDirection: new THREE.Vector3(),
+                });
+              }
+            });
+            continue;
+          }
           const picked = inventory.addItem(d.itemId, d.count, d.ammo);
           if (picked > 0) {
             d.count -= picked;
-            if (d.roomDropId) this.onRoomDropPickup?.(d.roomDropId, picked);
             sound.pickup();
             onPickedUp?.(d.itemId, picked, d.notify);
           }

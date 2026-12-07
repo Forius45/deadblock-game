@@ -1,11 +1,13 @@
 import { BLOCK, CHUNK_SIZE, WORLD_SIZE_Y } from './constants.js';
 import { buildLegacyCityBlock } from './city-legacy.js';
-import { paintRealCityChunk } from './real-city.js';
+import { paintRealCityChunk, paintRiversideChunk } from './real-city.js';
 
 export const CITY_GROUND = 6;
 export const PROCEDURAL_CITY_VERSION = 8;
 export const REAL_CITY_VERSION = 9;
-export const CITY_GENERATOR_VERSION = 10;
+export const MODERN_REAL_CITY_VERSION = 10;
+export const RIVERSIDE_VERSION = 11;
+export const CITY_GENERATOR_VERSION = RIVERSIDE_VERSION;
 export const ANTIGRAVITY_CITY_VERSION = 4;
 const ANTIGRAVITY_WORLD_HEIGHT = 36;
 
@@ -891,7 +893,8 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
 }
 
 export function generateCityChunk(originX, originZ, setLocal, randomAt, version = CITY_GENERATOR_VERSION, registerCar) {
-  if (version >= REAL_CITY_VERSION && paintRealCityChunk(originX, originZ, setLocal, CITY_GROUND, registerCar,
+  const paintMap = version >= RIVERSIDE_VERSION ? paintRiversideChunk : paintRealCityChunk;
+  if (version >= REAL_CITY_VERSION && paintMap(originX, originZ, setLocal, CITY_GROUND, registerCar,
     (set, x, y, z, rng) => addTree(set, x, y, z, true, rng, WORLD_SIZE_Y),
     (set, x, z, alongX) => streetWreck(set, x, z, alongX, PROCEDURAL_CITY_VERSION), randomAt, version > REAL_CITY_VERSION)) return;
   for (let lx = 0; lx < CHUNK_SIZE; lx++) {

@@ -54,8 +54,7 @@ export class RoomClient {
     this.zombies = new Map();
     this.edits = new Map();
     this.dirtyVehicles = new Map();
-    this.knownDrops = new Set();
-    this.claimedDrops = [];
+    this.claimedDrops = new Map();
     this.hits = [];
     this.sequence = 0;
     this.revision = info.revision;
@@ -68,16 +67,28 @@ export class RoomClient {
       if (zombie.roomId) this.hits.push([zombie.roomId, Math.min(150, amount)]);
     };
     if (this.fleet) {
-      this.fleet.onVehicleChange = (car) => {
-        if (car?.id) this.dirtyVehicles.set(car.id, this.fleet.snapshot(car, car === this.fleet.driver));
+      this.fleet.onVehicleChange = (car, changes) => {
+        if (!car?.id) return;
+        const previous = this.dirtyVehicles.get(car.id)?.changes;
+        const snapshot = this.fleet.snapshot(car, car === this.fleet.driver);
+        if (previous || changes) {
+          snapshot.changes = {
+            panelMask: (previous?.panelMask || 0) | (changes?.panelMask || 0),
+            fuelDelta: (previous?.fuelDelta || 0) + (changes?.fuelDelta || 0),
+            conditionDelta: (previous?.conditionDelta || 0) + (changes?.conditionDelta || 0),
+          };
+        }
+        this.dirtyVehicles.set(car.id, snapshot);
       };
       if (Array.isArray(info.vehicles) && info.vehicles.length) {
         this.fleet.applyNetworkVehicles(info.vehicles, this.info.id, info.spawn);
       }
     }
     if (this.dropManager) {
-      this.dropManager.onRoomDropPickup = (roomDropId, count) => {
-        this.claimedDrops.push([roomDropId, count]);
+      this.dropManager.onRoomDropPickup = (id, count, receive) => {
+        if (count > 0 && !this.claimedDrops.has(id) && !this.pending?.dropReceivers?.has(id)) {
+          this.claimedDrops.set(id, { count, receive });
+        }
       };
       if (Array.isArray(info.drops) && info.drops.length) {
         this.applyDrops(info.drops);
@@ -93,8 +104,7 @@ export class RoomClient {
     this.players.clear();
     this.zombies.clear();
     this.dirtyVehicles.clear();
-    this.knownDrops.clear();
-    this.claimedDrops.length = 0;
+    this.claimedDrops.clear();
     this.zombieManager.clearAll();
     this.zombieManager.networkDamage = null;
     this.world.onBlockEdit = null;
@@ -153,7 +163,8 @@ export class RoomClient {
         if (!zombie) continue;
         zombie.roomId = state.id;
         zombie.maxHp = state.maxHp || zombie.maxHp || 100;
-        entry = { zombie, state, phase: 0, lastServerHp: state.hp };
+        zombie.group.rotation.y = state.yaw;
+        entry = { zombie, state, phase: 0, gait: 0, lastServerHp: state.hp };
         this.zombies.set(state.id, entry);
       }
       if (state.maxHp) entry.zombie.maxHp = state.maxHp;
@@ -181,36 +192,27 @@ export class RoomClient {
     }
   }
 
-  hasPendingDropClaim(dropId) {
-    return this.claimedDrops.some(([id]) => id === dropId) ||
-      Boolean(this.pending?.claimedDrops?.some(([id]) => id === dropId));
-  }
-
   applyDrops(drops) {
     if (!this.dropManager || !Array.isArray(drops)) return;
     const liveIds = new Set();
     for (const d of drops) {
       if (!d || !Number.isInteger(d.id) || !Object.hasOwn(ITEMS, d.itemId) || d.count <= 0) continue;
       liveIds.add(d.id);
-      if (!this.knownDrops.has(d.id)) {
-        this.knownDrops.add(d.id);
+      const existing = this.dropManager.findRoomDrop(d.id);
+      if (!existing) {
         this.dropManager.spawn(d.itemId, d.count, d.x, d.y, d.z, {
           notify: true,
           ammo: d.ammo || 0,
           roomDropId: d.id,
         });
-      } else if (!this.hasPendingDropClaim(d.id)) {
-        const existing = this.dropManager.findRoomDrop(d.id);
-        if (existing && d.count < existing.count) existing.count = d.count;
+      } else {
+        existing.count = d.count;
       }
     }
     for (const drop of [...this.dropManager.drops]) {
       if (drop.roomDropId && !liveIds.has(drop.roomDropId)) {
         this.dropManager.removeRoomDrop(drop.roomDropId);
       }
-    }
-    for (const id of [...this.knownDrops]) {
-      if (!liveIds.has(id) && !this.hasPendingDropClaim(id)) this.knownDrops.delete(id);
     }
   }
 
@@ -239,11 +241,14 @@ export class RoomClient {
     for (const entry of this.zombies.values()) {
       const s = entry.state, z = entry.zombie;
       position.set(s.x, s.y, s.z);
-      z.group.position.lerp(position, alpha);
+      const oldX = z.group.position.x;
+      const oldZ = z.group.position.z;
+      z.group.position.lerp(position, 1 - Math.exp(-dt * 11));
       z.group.rotation.y += Math.atan2(Math.sin(s.yaw - z.group.rotation.y), Math.cos(s.yaw - z.group.rotation.y)) * alpha;
-      const moving = z.group.position.distanceToSquared(position) > 0.0009;
-      entry.phase += moving ? dt * 8 : 0;
-      const swing = moving ? Math.sin(entry.phase) * 0.5 : 0;
+      const traveled = Math.hypot(z.group.position.x - oldX, z.group.position.z - oldZ);
+      entry.phase = (entry.phase + traveled * 3.1) % (Math.PI * 4);
+      entry.gait = THREE.MathUtils.damp(entry.gait, Math.min(1, traveled / (dt * z.speed)), 8, dt);
+      const swing = Math.sin(entry.phase) * 0.65 * entry.gait;
       z.leftLeg.rotation.x = swing;
       z.rightLeg.rotation.x = -swing;
       const posture = z.isRunner ? -0.86 : z.isBrute ? -0.56 : -0.70;
@@ -268,28 +273,36 @@ export class RoomClient {
       const vehicles = [];
       const driver = this.fleet?.driver;
       if (driver) {
-        vehicles.push(this.fleet.snapshot(driver, true));
+        const snapshot = this.fleet.snapshot(driver, true);
+        const changes = this.dirtyVehicles.get(driver.id)?.changes;
+        if (changes) snapshot.changes = changes;
+        vehicles.push(snapshot);
         this.dirtyVehicles.delete(driver.id);
       }
       for (const [id, snap] of this.dirtyVehicles) {
         if (vehicles.length >= 8) break;
-        const live = this.fleet?.live.get(id);
-        vehicles.push(live ? this.fleet.snapshot(live, live === driver) : snap);
+        vehicles.push(snap);
         this.dirtyVehicles.delete(id);
       }
+      const dropReceivers = new Map([...this.claimedDrops].slice(0, 32));
+      for (const id of dropReceivers.keys()) this.claimedDrops.delete(id);
       this.pending = {
         sequence: ++this.sequence,
         blocks,
         hits: this.hits.splice(0, 16),
         vehicles,
-        claimedDrops: this.claimedDrops.splice(0, 32),
+        claimedDrops: [...dropReceivers].map(([id, claim]) => [id, claim.count]),
+        dropReceivers,
       };
     } else if (this.fleet?.driver) {
       const driverSnap = this.fleet.snapshot(this.fleet.driver, true);
+      const changes = this.pending.vehicles?.find(v => v.id === driverSnap.id)?.changes;
+      if (changes) driverSnap.changes = changes;
       const rest = (this.pending.vehicles || []).filter(v => v.id !== driverSnap.id);
       this.pending.vehicles = [driverSnap, ...rest].slice(0, 8);
     }
     try {
+      const { dropReceivers, ...pending } = this.pending;
       const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(8500)]);
       const result = await this.transport.request('tick', {
         code: this.info.code,
@@ -297,7 +310,7 @@ export class RoomClient {
         revision: this.revision,
         deathId: this.deathId,
         state: netState,
-        ...this.pending,
+        ...pending,
       }, signal);
       if (this.controller.signal.aborted) return;
       this.lastSuccess = performance.now();
@@ -314,6 +327,7 @@ export class RoomClient {
       this.applyPlayers(result.players);
       this.applyZombies(result.zombies, state);
       this.applyDeaths(result.deaths, state);
+      for (const grant of result.dropGrants || []) dropReceivers.get(grant.id)?.receive(grant);
       this.applyDrops(result.drops);
       this.handlers.update(result);
     } catch (error) {

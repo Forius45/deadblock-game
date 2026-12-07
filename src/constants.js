@@ -83,6 +83,9 @@ export const BLOCK = {
   SHOP_COUNTER: 80,
   WINDOW_X: 81,
   WINDOW_Z: 82,
+  TRANSIT_STOP: 83,
+  PLANTER: 84,
+  RECYCLING_BIN: 85,
 };
 
 const pavement = {
@@ -124,6 +127,9 @@ export const BLOCK_INFO = {
   [BLOCK.STREETLIGHT]: { ...cityProp, solid: false, name: 'Уличный фонарь', light: true, lightColor: 0xffd7a2, lightDist: 15, tile: { all: 27 }, customMesh: 'streetlight' },
   [BLOCK.BENCH]: { ...cityProp, name: 'Скамейка', wood: true, metal: false, dropItem: 'planks', tile: { all: 11 }, customMesh: 'bench' },
   [BLOCK.DUMPSTER]: { ...cityProp, name: 'Мусорный контейнер', tile: { all: 28 }, customMesh: 'dumpster' },
+  [BLOCK.TRANSIT_STOP]: { ...cityProp, name: 'Остановочный павильон', solid: false, tile: { all: 27 }, customMesh: 'transit_stop' },
+  [BLOCK.PLANTER]: { ...cityProp, name: 'Клумба', stone: true, metal: false, dropItem: 'stone', tile: { all: 10 }, customMesh: 'planter' },
+  [BLOCK.RECYCLING_BIN]: { ...cityProp, name: 'Контейнер для переработки', tile: { all: 28 }, customMesh: 'recycling_bin' },
   [BLOCK.CAR_HOOD_X]: { ...cityProp, name: 'Капот машины', tile: { all: 19 }, customMesh: 'car_hood_x' },
   [BLOCK.CAR_CABIN_X]: { ...cityProp, name: 'Салон машины', tile: { all: 19 }, customMesh: 'car_cabin_x' },
   [BLOCK.CAR_TRUNK_X]: { ...cityProp, name: 'Багажник машины', tile: { all: 19 }, customMesh: 'car_trunk_x' },

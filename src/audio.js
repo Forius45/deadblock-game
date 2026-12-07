@@ -4,6 +4,7 @@ class SoundEngine {
     this.ctx = null;
     this.volume = 0.65;
     this.noiseBuffer = null;
+    this.ambient = null;
   }
 
   init() {
@@ -20,6 +21,7 @@ class SoundEngine {
 
   setVolume(v) {
     this.volume = Math.max(0, Math.min(1, v));
+    if (this.ambient) this.ambient.level = -1;
   }
 
   createNoiseBuffer() {
@@ -51,22 +53,60 @@ class SoundEngine {
     osc.stop(now + duration);
   }
 
-  playNoise(duration, filterFreq = 1200, filterType = 'lowpass', gainVal = 0.3) {
+  playNoise(duration, filterFreq = 1200, filterType = 'lowpass', gainVal = 0.3, delay = 0) {
     if (!this.ctx || !this.noiseBuffer || this.volume <= 0.001) return;
-    const now = this.ctx.currentTime;
+    const now = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = filterType;
     filter.frequency.setValueAtTime(filterFreq, now);
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(gainVal * this.volume, now);
+    gain.gain.setValueAtTime(Math.max(0.002, gainVal * this.volume), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.ctx.destination);
-    src.start(now);
+    src.start(now, Math.random() * Math.max(0, this.noiseBuffer.duration - duration));
     src.stop(now + duration);
+  }
+
+  ambience(weather, indoors = false, night = false) {
+    if (!this.ctx || !this.noiseBuffer) return;
+    if (!this.ambient) {
+      if (!weather) return;
+      const source = this.ctx.createBufferSource();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate * 6, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let wind = 0;
+      for (let i = 0; i < data.length; i++) {
+        wind = wind * 0.93 + (Math.random() * 2 - 1) * 0.07;
+        const edge = Math.min(1, i / 600, (data.length - i - 1) / 600);
+        data[i] = (wind * 2 + (Math.random() * 2 - 1) * 0.45) * edge;
+      }
+      source.buffer = buffer;
+      source.loop = true;
+      filter.type = 'lowpass';
+      gain.gain.value = 0;
+      source.connect(filter).connect(gain).connect(this.ctx.destination);
+      source.start();
+      this.ambient = { filter, gain, level: -1, frequency: -1 };
+    }
+    const wet = weather === 'acid_rain';
+    const blizzard = weather === 'blizzard';
+    const frequency = indoors ? 340 : wet ? 2400 : blizzard ? 620 : night ? 480 : 730;
+    const level = (weather ? (weather === 'clear' ? 0.075 : 0.23) * (indoors ? 0.36 : 1) : 0) * this.volume;
+    const now = this.ctx.currentTime;
+    if (frequency !== this.ambient.frequency) {
+      this.ambient.frequency = frequency;
+      this.ambient.filter.frequency.setTargetAtTime(frequency, now, 0.45);
+    }
+    if (level !== this.ambient.level) {
+      this.ambient.level = level;
+      this.ambient.gain.gain.setTargetAtTime(level, now, 0.55);
+    }
   }
 
   engine(speed) {
@@ -131,8 +171,15 @@ class SoundEngine {
     this.playNoise(0.14, 1850, 'bandpass', 0.15);
   }
 
-  step() {
-    this.playNoise(0.06, 480 + Math.random() * 200, 'bandpass', 0.14);
+  step(surface, running) {
+    const gain = running ? 1.15 : 0.8;
+    const pitch = 0.85 + Math.random() * 0.3;
+    const [rustle, duration] = surface === 'grass' ? [2600, 0.13] :
+      surface === 'dirt' ? [1750, 0.11] : surface === 'wood' ? [1250, 0.082] : [2100, 0.072];
+    this.playNoise(duration, rustle * pitch, 'bandpass', 0.23 * gain);
+    this.playNoise(0.07, (surface === 'wood' ? 250 : 440) * pitch, 'lowpass', 0.23 * gain);
+    if (surface === 'wood') this.playTone(148 * pitch, 91 * pitch, 0.062, 'triangle', 0.063 * gain);
+    if (surface === 'grass') this.playNoise(0.09, 3900 * pitch, 'bandpass', 0.08 * gain, 0.025);
   }
 
   jump() {
@@ -188,10 +235,19 @@ class SoundEngine {
     setTimeout(() => this.playTone(680, 960, 0.08, 'square', 0.16), 220);
   }
 
-  zombieGroan() {
+  zombieGroan(distance = 4) {
+    const gain = Math.max(0, 1 - distance / 19);
+    if (!gain) return;
     const base = 75 + Math.random() * 35;
-    this.playTone(base, base * 0.72, 0.42, 'sawtooth', 0.16);
-    this.playNoise(0.35, 380, 'bandpass', 0.09);
+    this.playTone(base, base * 0.72, 0.47, 'triangle', 0.14 * gain);
+    this.playTone(base * 1.47, base * 0.80, 0.40, 'triangle', 0.08 * gain);
+    this.playNoise(0.42, 460, 'bandpass', 0.32 * gain);
+    this.playNoise(0.29, 1280, 'bandpass', 0.10 * gain, 0.09);
+  }
+
+  fireCrackle() {
+    this.playNoise(0.055, 2800 + Math.random() * 1500, 'bandpass', 0.16);
+    this.playNoise(0.025, 920, 'lowpass', 0.12, 0.028);
   }
 
   zombieHit() {

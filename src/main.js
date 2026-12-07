@@ -25,7 +25,7 @@ import {
   walkAxis,
 } from './player-body.js';
 import { VoxelWorld } from './world.js';
-import { CITY_BASE, CITY_GROUND, REAL_CITY_VERSION, VILLAGE, cityVersionFromSave } from './city.js';
+import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND, MODERN_REAL_CITY_VERSION, REAL_CITY_VERSION, VILLAGE, cityVersionFromSave } from './city.js';
 import { REAL_CITY_BASE } from './real-city.js';
 import { ParticleSystem, ZombieManager, rollZombieLoot } from './zombies.js';
 import { WildlifeManager } from './wildlife.js';
@@ -923,6 +923,7 @@ function enterVehicle(car) {
     return false;
   }
   fleet.driver = car;
+  car.networkConfirmed = false;
   car.panels = 0;
   world.claimedParking.add(car.id);
   if (car.fuel > 0 && car.condition > 0) {
@@ -1026,7 +1027,7 @@ function refuelVehicle(car) {
   const fuelItem = ITEMS[inventory.slots[fuelIdx].id];
   car.fuel = Math.min(100, car.fuel + fuelItem.fuel);
   inventory.consumeSlot(fuelIdx);
-  fleet.remember(car);
+  fleet.remember(car, { fuelDelta: fuelItem.fuel });
   world.claimedParking.add(car.id);
   sound.consume();
   updateHotbarUI();
@@ -1036,7 +1037,7 @@ function refuelVehicle(car) {
 }
 
 function canRepairFromMenu(car) {
-  if (!car || car.condition >= 100) return false;
+  if (!car || car.remoteDriverId || car.condition >= 100) return false;
   const held = inventory.getSelectedItem();
   if (held?.vehicleRepair) return true;
   if (!fleet.panelOpen(car, 'hood')) return false;
@@ -1315,6 +1316,7 @@ function renderCharCreate() {
 }
 
 function setAppState(nextState) {
+  if (nextState === 'menu' || nextState === 'gameover' || nextState === 'exit') sound.ambience(null);
   if (appState === 'chest' && nextState !== 'chest' && openStorage?.compartment === 'trunk') {
     fleet.setPanel(openStorage.car, 'trunk', false);
   }
@@ -1369,7 +1371,7 @@ function setAppState(nextState) {
     exitPointerLockSafe();
   } else if (nextState === 'playing') {
     el.hud.classList.remove('hidden');
-    el.radarCredit.hidden = world.generatorVersion < REAL_CITY_VERSION;
+    el.radarCredit.hidden = world.generatorVersion < REAL_CITY_VERSION || world.generatorVersion > MODERN_REAL_CITY_VERSION;
     el.clickLockBanner.classList.toggle('hidden', pointerLocked);
     el.hudKills.textContent = `Зомби убито: ${worldStats.kills}`;
     updateHotbarUI();
@@ -2763,7 +2765,7 @@ function useConsumable(index) {
     }
     car.fuel = Math.min(100, car.fuel + item.fuel);
     inventory.consumeSlot(index);
-    fleet.remember(car);
+    fleet.remember(car, { fuelDelta: item.fuel });
     world.claimedParking.add(car.id);
     updateHotbarUI();
     showToast('Бак заправлен до ' + Math.round(car.fuel) + '%.');
@@ -2983,7 +2985,7 @@ function updateDayNight(dt) {
   // Position celestial bodies relative to player
   const skyDist = 72;
   sunMesh.visible = daylight > 0;
-  moonMesh.visible = daylight > 0;
+  moonMesh.visible = isNight;
   sunMesh.position.set(
     player.pos.x + sunX * skyDist,
     player.pos.y + sunY * skyDist,
@@ -3053,12 +3055,13 @@ function updateDayNight(dt) {
   flashlight.distance = THREE.MathUtils.lerp(34, 28, daylight);
   flashlight.decay = THREE.MathUtils.lerp(1.05, 1.3, daylight);
   flashlight.castShadow = player.flashlightOn && daylight <= 0.1;
-  muzzleLight.intensity = player.muzzleFlash > 0 ? 5.5 * daylight : 0;
-  for (const beam of fleet.beams) beam.intensity = 4.6 * daylight;
-  viewModel.setLighting(dayFactor, daylight, player.flashlightOn);
+  muzzleLight.intensity = player.muzzleFlash > 0 ? THREE.MathUtils.lerp(17, 5.5, daylight) : 0;
+  fleet.updateHeadlightBeams(player.pos, THREE.MathUtils.lerp(62, 8, daylight));
 
   // Update clouds, night stars, hazardous weather particles & bullet tracers
   atmosphere.update(dt, player.pos, dayFactor, sunsetFactor, daylight);
+  sound.ambience(wId, player.underRoof, isNight);
+  if (player.nearCampfire && Math.random() < dt * 1.35) sound.fireCrackle();
 
   // Format clock HH:MM (dirty-checked to avoid DOM thrash at 144–360Hz)
   const totalMins = Math.floor(worldStats.timeOfDay * 24 * 60);
@@ -3071,7 +3074,7 @@ function updateDayNight(dt) {
   }
 
   // Attach dynamic flickering PointLights to nearest torches/campfires
-  const flicker = 0.92 + Math.sin(performance.now() * 0.015) * 0.08 + Math.random() * 0.06;
+  const fireTime = performance.now() * 0.001;
   const nearby = [];
   let nearCampfire = player.nearCampfire;
   let nearFurnace = player.nearFurnace;
@@ -3096,7 +3099,7 @@ function updateDayNight(dt) {
   };
 
   for (const [key, lb] of world.lightBlocks) {
-    if (lb.blockId === BLOCK.STREETLIGHT && (pz.powerOutageTriggered || dayFactor >= 0.75)) continue;
+    if (lb.blockId === BLOCK.STREETLIGHT && daylight >= 0.8) continue;
     const d2 =
       (lb.x + 0.5 - player.pos.x) ** 2 +
       (lb.y + 0.5 - player.pos.y) ** 2 +
@@ -3132,20 +3135,29 @@ function updateDayNight(dt) {
     }
   }
 
+  let nearbyGlow = 0;
   for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
     const pl = torchLights[i];
-    furnaceFlames[i].visible = daylight > 0 && nearby[i]?.lb.blockId === BLOCK.FURNACE;
+    furnaceFlames[i].visible = nearby[i]?.lb.blockId === BLOCK.FURNACE;
     if (i < nearby.length) {
-      const { lb } = nearby[i];
+      const { lb, d2 } = nearby[i];
       const info = BLOCK_INFO[lb.blockId];
-      pl.position.set(lb.x + 0.5, lb.y + 0.85, lb.z + 0.5);
+      const streetlight = lb.blockId === BLOCK.STREETLIGHT;
+      const furnace = lb.blockId === BLOCK.FURNACE;
+      pl.position.set(lb.x + (streetlight ? 0.82 : 0.5), lb.y + (furnace ? 0.85 : streetlight ? 0.38 : 0.66), lb.z + 0.5);
       pl.color.setHex(info.lightColor || 0xff9933);
       pl.distance = info.lightDist || 12;
-      pl.intensity = (lb.blockId === BLOCK.CAMPFIRE ? 2.6 : lb.blockId === BLOCK.FURNACE ? 2.2 : lb.blockId === BLOCK.STREETLIGHT ? 2.8 : 1.7) * flicker * daylight;
+      const phase = fireTime * 8 + lb.x * 0.9 + lb.z * 1.7;
+      const flicker = 0.94 + Math.sin(phase) * 0.045 + Math.sin(phase * 2.73) * 0.02;
+      pl.intensity = streetlight
+        ? 74 * (1 - daylight)
+        : (lb.blockId === BLOCK.CAMPFIRE ? 52 : furnace ? 34 : 24) * flicker;
+      if (d2 < 64) nearbyGlow += pl.intensity / (18 * (1 + d2 * 0.46));
     } else {
       pl.intensity = 0;
     }
   }
+  viewModel.setLighting(dayFactor, daylight, player.flashlightOn, Math.min(1, nearbyGlow));
 
   // Roof shelter & campfire/furnace warmth checks for weather protection!
   const warmSource = nearCampfire || nearBurningFurnace;
@@ -3476,7 +3488,10 @@ function tick(now) {
     player.stepDist += walkDistance;
     if (player.stepDist >= 2.1) {
       player.stepDist -= 2.1;
-      sound.step();
+      const groundId = world.getBlock(Math.floor(player.pos.x), Math.floor(player.pos.y - 0.12), Math.floor(player.pos.z));
+      const ground = BLOCK_INFO[groundId];
+      const surface = groundId === BLOCK.GRASS_DEAD ? 'grass' : ground?.dirt ? 'dirt' : ground?.wood ? 'wood' : 'pavement';
+      sound.step(surface, sprinting);
       zombieMgr.alertNear(player.pos, (sprinting ? 12 : 5) * (1 - pz.getSkillLevel('sneaking') * 0.08));
       wildlifeMgr.alertNear(player.pos, sprinting ? 13 : 5);
     }
@@ -4293,6 +4308,11 @@ function multiplayerName() {
 }
 
 function startRoom(info, transport) {
+  if (info.version !== CITY_GENERATOR_VERSION) {
+    (transport?.request || roomRequest)('leave', { code: info.code, token: info.token }, AbortSignal.timeout(1500))
+      .catch(() => {}).finally(() => transport?.close?.());
+    throw new Error('Для совместной игры обновите игру на обоих устройствах и создайте комнату заново.');
+  }
   startNewGame(selectedProf, Array.from(selectedTraits), { ...info, transport });
 }
 
@@ -4425,7 +4445,7 @@ async function connectRoom(action) {
       return;
     }
     netStatus.textContent = '';
-    startNewGame(selectedProf, Array.from(selectedTraits), room);
+    startRoom(room);
   } catch (error) {
     netStatus.textContent = error.message;
   } finally {

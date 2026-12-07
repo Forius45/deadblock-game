@@ -244,7 +244,7 @@ export class VehicleFleet {
     this.region = '';
     this.onVehicleChange = null;
 
-    // Shared real headlight beams attached to the driven car when headlights are ON
+    // Reuse a single pair of beams for the nearest illuminated car.
     this.beamGroup = new THREE.Group();
     this.beamGroup.visible = false;
     this.beams = [];
@@ -321,14 +321,24 @@ export class VehicleFleet {
     for (const m of parts.headlights) m.material = hlMat;
     for (const m of parts.taillights) m.material = tlMat;
     for (const m of parts.reverseLights) m.material = rlMat;
+  }
 
-    if (car === this.driver) {
-      this.beamGroup.visible = Boolean(car.headlights && car.condition > 0);
-      this.beamGroup.position.set(car.x, car.y, car.z);
-      this.beamGroup.rotation.y = car.yaw;
-    } else if (!this.driver) {
-      this.beamGroup.visible = false;
+  updateHeadlightBeams(position, intensity = this.beams[0].intensity) {
+    let source = null;
+    let closest = 45;
+    for (const car of this.live.values()) {
+      if (!car.headlights || car.condition <= 0) continue;
+      const distance = Math.hypot(car.x - position.x, car.z - position.z);
+      if (distance < closest) {
+        source = car;
+        closest = distance;
+      }
     }
+    this.beamGroup.visible = Boolean(source);
+    if (!source) return;
+    this.beamGroup.position.set(source.x, source.y, source.z);
+    this.beamGroup.rotation.y = source.yaw;
+    for (const beam of this.beams) beam.intensity = intensity;
   }
 
   draw(car) {
@@ -344,7 +354,7 @@ export class VehicleFleet {
     this.updateLights(car);
   }
 
-  remember(car, notify = true) {
+  remember(car, changes = null) {
     const { id, x, y, z, yaw, fuel, condition, headlights, panels } = car;
     this.moved.set(id, {
       id,
@@ -357,7 +367,7 @@ export class VehicleFleet {
       headlights: Boolean(headlights),
       panels: (panels || 0) & ALL_PANELS,
     });
-    if (notify) this.onVehicleChange?.(car);
+    this.onVehicleChange?.(car, changes);
   }
 
   snapshot(car, driving = car === this.driver) {
@@ -394,6 +404,11 @@ export class VehicleFleet {
           this.driver = null;
           this.beamGroup.visible = false;
         } else {
+          if (v.driverId === localPlayerId && !this.driver.networkConfirmed) {
+            this.driver.networkConfirmed = true;
+            Object.assign(this.driver, { x: v.x, y: v.y, z: v.z, yaw: v.yaw,
+              fuel: v.fuel, condition: v.condition, panels: v.panels });
+          }
           continue;
         }
       } else if (skipIds?.has(v.id) && !remoteDriverId) {
@@ -557,8 +572,9 @@ export class VehicleFleet {
   setPanel(car, name, open) {
     const spec = PANEL_SPECS[name];
     if (!spec || Math.abs(car.speed) > 0.65 || this.live.get(car.id) !== car) return false;
+    if (this.panelOpen(car, name) === open) return false;
     car.panels = open ? car.panels | spec.bit : car.panels & ~spec.bit;
-    this.remember(car);
+    this.remember(car, { panelMask: spec.bit });
     return true;
   }
 
@@ -646,6 +662,7 @@ export class VehicleFleet {
     if (!car) return false;
     car.headlights = !car.headlights;
     this.updateLights(car);
+    this.updateHeadlightBeams(car);
     this.remember(car);
     return car.headlights;
   }
@@ -653,7 +670,7 @@ export class VehicleFleet {
   repair(car, amount = 25) {
     if (!car || car.condition >= 100) return false;
     car.condition = Math.min(100, car.condition + amount);
-    this.remember(car);
+    this.remember(car, { conditionDelta: amount });
     return true;
   }
 
@@ -661,7 +678,7 @@ export class VehicleFleet {
     if (!car || amount <= 0) return;
     car.condition = Math.max(0, car.condition - amount);
     if (car.condition <= 0) car.engineOn = false;
-    this.remember(car);
+    this.remember(car, { conditionDelta: -amount });
   }
 
   drive(dt, throttle, steer, brake) {

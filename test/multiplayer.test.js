@@ -243,7 +243,7 @@ test('multiplayer synchronizes driven vehicles, driver lock, seated avatar place
   assert.equal(rightArm.children[0].visible, true);
 });
 
-test('multiplayer enemy HP bar aligns left, billboards toward viewer, and zombies drop synced loot on death', () => {
+test('zombie HP faces the viewer and shared loot is granted only once including request retry', async () => {
   // rollZombieLoot always drops valid items across the full probability range
   for (const variant of ['walker', 'runner', 'brute']) {
     for (const r of [0, 0.25, 0.55, 0.75, 0.88, 0.99]) {
@@ -287,7 +287,18 @@ test('multiplayer enemy HP bar aligns left, billboards toward viewer, and zombie
   globalThis.document = makeStubCanvasDoc();
   try {
     const zombies = new ZombieManager(scene, world, { burst() {} });
-    const client = new RoomClient(scene, world, zombies, guest, {
+    let lostResponse = false;
+    const transport = {
+      async request(action, body) {
+        const result = svc.request(action, body);
+        if (body.claimedDrops?.length && !lostResponse) {
+          lostResponse = true;
+          throw new Error('dropped response');
+        }
+        return result;
+      },
+    };
+    const client = new RoomClient(scene, world, zombies, { ...guest, transport }, {
       dropManager: drops,
       particles: { burst() {} },
       status() {},
@@ -300,7 +311,9 @@ test('multiplayer enemy HP bar aligns left, billboards toward viewer, and zombie
     assert.ok(entry);
     // Zombie faces away (+Z, yaw=0) while viewer is at z=8.5 (-Z from zombie at z=12.5)
     entry.zombie.group.rotation.y = 0;
+    client.inFlight = true;
     client.update(0.016, viewer);
+    client.inFlight = false;
     assert.equal(entry.zombie.hpBarGroup.visible, true);
     assert.ok(Math.abs(entry.zombie.hpFill.scale.x - 0.6) < 0.001);
     assert.ok(Math.abs(entry.zombie.hpFill.position.x - (-(1 - 0.6) * 0.36)) < 0.001);
@@ -324,21 +337,58 @@ test('multiplayer enemy HP bar aligns left, billboards toward viewer, and zombie
     const syncedDrop = drops.drops[0];
     assert.equal(syncedDrop.roomDropId, killed.drops[0].id);
 
-    // Picking up the drop queues a claim that removes it on server and for other players
     const inv = new Inventory();
     syncedDrop.age = 1;
     drops.update(0.02, syncedDrop.pos.clone(), inv, () => {}, true, true);
-    assert.equal(drops.drops.length, 0);
-    assert.equal(client.claimedDrops.length, 1);
+    const shared = killed.drops[0];
+    assert.equal(inv.countItem(shared.itemId), 0);
+    assert.equal(client.claimedDrops.size, 1);
+    const state = { x: 8.5, y: 7, z: 12.5, yaw: 0, alive: true };
+    await client.send(state);
+    assert.equal(room.drops.size, 0);
+    assert.equal(inv.countItem(shared.itemId), 0);
 
-    const afterClaim = svc.request('tick', {
-      code: host.code, token: guest.token, sequence: 1, revision: guest.revision,
-      state: { x: 8.5, y: 7, z: 12.5, yaw: 0, alive: true },
-      claimedDrops: client.claimedDrops.splice(0),
+    const competingClaim = svc.request('tick', {
+      code: host.code, token: host.token, sequence: 3, state, claimedDrops: [[shared.id, shared.count]],
     });
-    assert.equal(afterClaim.drops.length, 0);
+    assert.deepEqual(competingClaim.dropGrants, []);
+    await client.send(state);
+    assert.equal(inv.countItem(shared.itemId), shared.count);
+    assert.equal(drops.drops.length, 0);
+    await client.send(state);
+    assert.equal(inv.countItem(shared.itemId), shared.count);
     client.close(false);
   } finally {
     delete globalThis.document;
   }
+});
+
+test('parked cars merge independent actions and remain available beyond the old room limit', () => {
+  const service = new RoomService(1);
+  const host = service.request('create', { name: 'Driver' });
+  const guest = service.request('join', { code: host.code, name: 'Guest' });
+  const room = service.rooms.get(host.code);
+  room.spawnAt = Infinity;
+  const state = { x: 11.5, y: 7, z: 10.5, yaw: 0 };
+  const tick = (player, sequence, car, at = state) => service.request('tick', {
+    code: host.code, token: player.token, sequence, state: at, vehicles: car ? [car] : [],
+  });
+  const initial = { id: '11,12', x: 11.5, y: 7, z: 12.5, yaw: 0, fuel: 20, condition: 45, panels: 0 };
+  tick(host, 1, initial);
+  const guestCar = tick(guest, 1).vehicles[0];
+  const refueled = { ...initial, fuel: 55, changes: { fuelDelta: 35, conditionDelta: 25 } };
+  tick(host, 2, refueled);
+  tick(host, 2, refueled);
+  const opened = tick(guest, 2, { ...guestCar, panels: 1, changes: { panelMask: 1 } }).vehicles[0];
+  assert.equal(opened.panels, 1);
+  assert.equal(opened.fuel, 55);
+  assert.equal(opened.condition, 70);
+  for (let index = 1; index < 49; index++) {
+    const x = 11 + 12 * index;
+    const car = { ...initial, id: `${x},12`, x: x + 0.5 };
+    tick(host, 2 + index, car, { ...state, x });
+  }
+  assert.equal(room.vehicles.size, 49);
+  assert.ok(tick(guest, 3, null, { ...state, x: 587 }).vehicles.some((car) => car.id === '587,12'));
+  assert.equal(tick(guest, 4).vehicles.find((car) => car.id === initial.id).fuel, 55);
 });

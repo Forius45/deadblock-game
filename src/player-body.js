@@ -214,6 +214,7 @@ export function createAvatar() {
   const torso = new Mesh(undefined, avatarMaterial);
   group.add(torso);
   const legs = [];
+  const shins = [];
   const arms = [];
   for (const side of [-1, 1]) {
     for (const [limbs, x, y] of [
@@ -225,6 +226,12 @@ export function createAvatar() {
       limbs.push(limb);
       group.add(limb);
     }
+  }
+  for (const leg of legs) {
+    const shin = new Mesh(undefined, avatarMaterial);
+    shin.position.y = -0.37;
+    leg.add(shin);
+    shins.push(shin);
   }
 
   // Simple 3rd-person held item indicator attached to the right arm
@@ -256,6 +263,11 @@ export function createAvatar() {
         [0, 1.08, 0.22 + d * 0.2, w, h, d, color],
         [0, 0.96, 0.22 + d * 0.72, w * 0.78, h * 0.42, 0.08, shadeHex(color, 1.15)],
         [0, 1.08 + h * 0.42, 0.22 + d * 0.2, w + 0.02, 0.07, d + 0.02, 0x2b2f2c],
+        [-w * 0.32, 1.36, 0.01, 0.053, 0.07, 0.43, 0x333937],
+        [w * 0.32, 1.36, 0.01, 0.053, 0.07, 0.43, 0x333937],
+        [-w * 0.32, 1.19, -0.158, 0.048, 0.29, 0.03, 0x333937],
+        [w * 0.32, 1.19, -0.158, 0.048, 0.29, 0.03, 0x333937],
+        [0, 0.99, 0.28 + d * 0.73, w * 0.65, 0.022, 0.016, 0xa2a28d],
       ]));
     }
     bagMesh.geometry = bagGeos.get(bagId);
@@ -306,12 +318,23 @@ export function createAvatar() {
       const browColor = shadeHex(hair, 0.82);
       const parts = [
         // Head & ears
-        [0, 1.51, 0, 0.43, 0.44, 0.41, skin],
+        [0, 1.53, 0, 0.43, 0.39, 0.40, skin],
+        [0, 1.36, -0.014, 0.35, 0.10, 0.34, skin],
+        [0, 1.30, 0.01, 0.18, 0.11, 0.19, skinDark],
         [-0.225, 1.50, 0.01, 0.04, 0.11, 0.09, skinDark],
         [0.225, 1.50, 0.01, 0.04, 0.11, 0.09, skinDark],
         // Torso & belt (backpack rendered separately when equipped!)
-        [0, 1.04, 0, 0.55, 0.55, 0.31, coat],
-        [0, 0.79, 0, 0.56, 0.08, 0.33, 0x3b352c],
+        [0, 1.12, 0, 0.55, 0.33, 0.31, coat],
+        [0, 0.92, 0.014, 0.48, 0.21, 0.287, shadeHex(coat, 0.94)],
+        [0, 0.765, 0.007, 0.47, 0.14, 0.29, 0x39454b],
+        [0, 0.83, -0.003, 0.49, 0.044, 0.318, 0x3b352c],
+        [0, 0.831, -0.171, 0.074, 0.053, 0.022, 0x918672],
+        [0, 1.279, 0, 0.27, 0.052, 0.32, shadeHex(coat, 0.76)],
+        [0, 1.074, -0.161, 0.018, 0.388, 0.022, shadeHex(coat, 0.63)],
+        [-0.148, 1.153, -0.161, 0.14, 0.10, 0.025, shadeHex(coat, 1.16)],
+        [0.143, 1.139, -0.164, 0.095, 0.043, 0.019, accent],
+        [-0.16, 0.976, -0.155, 0.12, 0.025, 0.025, shadeHex(coat, 0.72)],
+        [0.16, 0.976, -0.155, 0.12, 0.025, 0.025, shadeHex(coat, 0.72)],
         // Nose & mouth
         [0, 1.45, -0.21, 0.075, 0.06, 0.04, skinDark],
         [0, 1.375, -0.208, 0.13, 0.032, 0.02, lipColor],
@@ -375,17 +398,28 @@ export function createAvatar() {
       bodies[safeIdx] = {
         torso: boxModel(parts),
         leg: boxModel([
-          [0, -0.31, 0, 0.245, 0.57, 0.27, 0x39454b],
-          [0, -0.65, -0.035, 0.25, 0.20, 0.36, 0x343330],
+          [0, -0.192, 0, 0.228, 0.39, 0.255, 0x39454b],
+          [0, -0.14, -0.13, 0.151, 0.13, 0.027, 0x465356],
+        ]),
+        shin: boxModel([
+          [0, -0.117, 0.014, 0.205, 0.263, 0.218, 0x323d44],
+          [0, -0.237, 0.014, 0.212, 0.115, 0.224, 0x3c3933],
+          [0, -0.315, -0.045, 0.225, 0.105, 0.332, 0x3c3933],
+          [0, -0.365, -0.046, 0.238, 0.041, 0.346, 0x252928],
+          [0, -0.283, -0.125, 0.115, 0.016, 0.096, 0x88816d],
         ]),
         arm: boxModel([
-          [0, -0.11, 0, 0.155, 0.31, 0.24, coat],
-          [0, -0.37, -0.015, 0.15, 0.23, 0.20, skin],
+          [0, -0.09, 0, 0.177, 0.26, 0.22, coat],
+          [0, -0.24, 0.012, 0.147, 0.184, 0.19, shadeHex(coat, 0.94)],
+          [0, -0.325, 0.006, 0.158, 0.06, 0.20, shadeHex(coat, 0.76)],
+          [0, -0.406, -0.014, 0.133, 0.132, 0.152, skin],
+          [0.049, -0.385, -0.068, 0.062, 0.072, 0.063, skinDark],
         ]),
       };
     }
     torso.geometry = bodies[safeIdx].torso;
     for (const leg of legs) leg.geometry = bodies[safeIdx].leg;
+    for (const shin of shins) shin.geometry = bodies[safeIdx].shin;
     for (const arm of arms) arm.geometry = bodies[safeIdx].arm;
   };
 
@@ -394,6 +428,7 @@ export function createAvatar() {
     for (let i = 0; i < 2; i++) {
       const stride = Math.sin(phase) * (i ? 0.62 : -0.62);
       legs[i].rotation.x = isSeated ? 1.4 : stride;
+      shins[i].rotation.x = isSeated ? -1.32 : -Math.max(0, -stride) * 0.9;
       arms[i].rotation.x = isSeated ? 0.85 : -stride + (i ? swing * 0.9 : 0);
     }
     heldProp.visible = hasHeldItem && !isSeated;

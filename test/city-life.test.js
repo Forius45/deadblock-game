@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { cityVersionFromSave, CITY_GENERATOR_VERSION, PROCEDURAL_CITY_VERSION, REAL_CITY_VERSION } from '../src/city.js';
+import { cityVersionFromSave, CITY_GENERATOR_VERSION, MODERN_REAL_CITY_VERSION, PROCEDURAL_CITY_VERSION, REAL_CITY_VERSION } from '../src/city.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { BLOCK, BLOCK_INFO } from '../src/constants.js';
@@ -459,7 +459,7 @@ test('the mapped Passage shopping center has an entrance, usable stairs, and fur
 
 test('the improved real city gives facades an unobstructed view along their stored window axis', () => {
   const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
-  world.generatorVersion = CITY_GENERATOR_VERSION;
+  world.generatorVersion = MODERN_REAL_CITY_VERSION;
   for (let cx = -8; cx <= 8; cx++) for (let cz = -8; cz <= 7; cz++) world.generateChunkData(cx, cz);
   let windows = 0;
   let frontDoors = 0;
@@ -488,6 +488,34 @@ test('the improved real city gives facades an unobstructed view along their stor
   const walker = { pos: new THREE.Vector3(-80.55, 7.001, 28.5), onGround: true };
   for (let i = 0; i < 80; i++) walkAxis(world, walker, 'x', 0.075, () => false);
   assert.ok(walker.pos.y >= 11 && walker.pos.x > -75);
+});
+
+test('the fictional city has connected river crossings, street models and clear building facades', () => {
+  const world = new VoxelWorld(new THREE.Scene(), new THREE.Texture());
+  world.generatorVersion = CITY_GENERATOR_VERSION;
+  for (let cx = -10; cx < 10; cx++) for (let cz = -7; cz < 9; cz++) world.generateChunkData(cx, cz);
+  for (const x of [-82, 8, 86]) {
+    assert.equal(world.getBlock(x, 5, 51), BLOCK.WATER);
+    for (let z = 29; z <= 73; z++) {
+      assert.ok([BLOCK.ASPHALT, BLOCK.ASPHALT_LINE].includes(world.getBlock(x, 6, z)));
+    }
+  }
+  const seen = new Set();
+  for (const { cx, cz, blocks } of world.chunkData.values()) {
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      seen.add(block);
+      const side = BLOCK_INFO[block]?.windowSide;
+      if (side === undefined) continue;
+      const x = cx * 16 + (i & 15), z = cz * 16 + ((i >> 4) & 15), y = i >> 8;
+      const dx = side === 1 ? 1 : 0, dz = 1 - dx;
+      assert.ok(!world.isSolid(x + dx, y, z + dz) && !world.isSolid(x - dx, y, z - dz),
+        `blocked fictional city window at ${x},${y},${z}`);
+    }
+  }
+  for (const block of [BLOCK.TRANSIT_STOP, BLOCK.PLANTER, BLOCK.RECYCLING_BIN, BLOCK.STREETLIGHT, BLOCK.SHELF, BLOCK.STAIRS_EAST]) {
+    assert.ok(seen.has(block), BLOCK_INFO[block].name);
+  }
 });
 
 test('studio furniture is present near the door and farther into a narrow building, with a clear passage', () => {

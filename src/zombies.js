@@ -276,6 +276,7 @@ export class ZombieManager {
       routeTimer: 0,
       blockedTime: 0,
       walkPhase: Math.random() * Math.PI * 2,
+      walkWeight: 0,
     };
 
     this.zombies.push(zombie);
@@ -559,6 +560,7 @@ export class ZombieManager {
     const aggroDist = isCrouching ? baseAggro * 0.48 : baseAggro;
     let nearbyThreatCount = 0;
     let pathBudget = 2;
+    const crowd = this.zombies.map((zombie) => ({ zombie, position: zombie.group.position.clone() }));
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
@@ -587,7 +589,7 @@ export class ZombieManager {
       z.groanTimer -= dt;
       if (z.groanTimer <= 0) {
         z.groanTimer = 6 + Math.random() * 9;
-        if (dist < 18) sound.zombieGroan();
+        if (dist < 18) sound.zombieGroan(dist);
       }
 
       // Knocked down on ground (Project Zomboid knockdown state!)
@@ -621,6 +623,7 @@ export class ZombieManager {
       const chasing = z.alertTimer > 0;
       let moveX = 0;
       let moveZ = 0;
+      let heading = z.group.rotation.y;
 
       if (chasing) {
         const destination = z.searchStep ? z.searchTarget : z.lastTarget;
@@ -641,7 +644,7 @@ export class ZombieManager {
         if (targetDist > (target === destination ? 0.64 : 0.15)) {
           moveX = (targetX / targetDist) * spd;
           moveZ = (targetZ / targetDist) * spd;
-          z.group.rotation.y = Math.atan2(targetX, targetZ);
+          heading = Math.atan2(targetX, targetZ);
         }
       } else {
         z.wanderTimer -= dt;
@@ -651,8 +654,10 @@ export class ZombieManager {
         }
         moveX = Math.sin(z.wanderAngle) * z.speed * 0.35;
         moveZ = Math.cos(z.wanderAngle) * z.speed * 0.35;
-        z.group.rotation.y = z.wanderAngle;
+        heading = z.wanderAngle;
       }
+      const turn = heading - z.group.rotation.y;
+      z.group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 10));
 
       // Blend knockback velocity (frame-rate independent)
       const kbDrag = Math.exp(-dt * 6);
@@ -663,10 +668,8 @@ export class ZombieManager {
       // Solid Zombie-to-Zombie separation so zombies NEVER merge inside each other!
       let sepX = 0;
       let sepZ = 0;
-      for (let j = 0; j < this.zombies.length; j++) {
-        if (j === i) continue;
-        const other = this.zombies[j];
-        const op = other.group.position;
+      for (const { zombie: other, position: op } of crowd) {
+        if (other === z) continue;
         if (Math.abs(op.y - pos.y) > 1.5) continue;
         const sdx = pos.x - op.x;
         const sdz = pos.z - op.z;
@@ -674,16 +677,20 @@ export class ZombieManager {
         const d2 = sdx * sdx + sdz * sdz;
         if (d2 < minDist * minDist) {
           const d = Math.sqrt(d2);
-          const nx = d > 0.001 ? sdx / d : Math.cos(i * 1.7 + j);
-          const nz = d > 0.001 ? sdz / d : Math.sin(i * 1.7 + j);
+          if (d < 0.001) continue;
+          const nx = sdx / d;
+          const nz = sdz / d;
           const push = (minDist - d) * 6.5;
           sepX += nx * push;
           sepZ += nz * push;
         }
       }
 
-      const totalVX = moveX + z.vel.x + sepX;
-      const totalVZ = moveZ + z.vel.z + sepZ;
+      const separationScale = 1 - Math.exp(-dt * 12);
+      z.separationX = THREE.MathUtils.lerp(z.separationX || 0, sepX, separationScale);
+      z.separationZ = THREE.MathUtils.lerp(z.separationZ || 0, sepZ, separationScale);
+      const totalVX = moveX + z.vel.x + z.separationX;
+      const totalVZ = moveZ + z.vel.z + z.separationZ;
       const oldX = pos.x;
       const oldZ = pos.z;
 
@@ -695,6 +702,7 @@ export class ZombieManager {
       } else if (z.onGround && !this.collidesAt(nextX, pos.y + 1.05, pos.z)) {
         pos.x = nextX;
         pos.y += 1.02;
+        z.onGround = false;
       } else if (!hitX.car && chasing && z.bashCooldown <= 0) {
         this.tryBashBlock(hitX.bx, hitX.by, hitX.bz, z);
       }
@@ -707,6 +715,7 @@ export class ZombieManager {
       } else if (z.onGround && !this.collidesAt(pos.x, pos.y + 1.05, nextZ)) {
         pos.z = nextZ;
         pos.y += 1.02;
+        z.onGround = false;
       } else if (!hitZ.car && chasing && z.bashCooldown <= 0) {
         this.tryBashBlock(hitZ.bx, hitZ.by, hitZ.bz, z);
       }
@@ -731,8 +740,9 @@ export class ZombieManager {
       }
 
       // Limb walk animation
-      z.walkPhase += moved * 3.1;
-      const swing = Math.sin(z.walkPhase) * 0.65;
+      z.walkPhase = (z.walkPhase + moved * 3.1) % (Math.PI * 4);
+      z.walkWeight = THREE.MathUtils.damp(z.walkWeight, Math.min(1, moved / (dt * z.speed)), 12, dt);
+      const swing = Math.sin(z.walkPhase) * 0.65 * z.walkWeight;
       z.leftLeg.rotation.x = swing;
       z.rightLeg.rotation.x = -swing;
       const reach = Math.sin(z.attackMotion * Math.PI) * 0.85;
@@ -741,7 +751,7 @@ export class ZombieManager {
       z.rightArm.rotation.x = posture - swing * 0.35 - reach * 0.84;
       z.leftForearm.rotation.x = -0.28 - reach * 0.2;
       z.rightForearm.rotation.x = -0.36 - reach * 0.3;
-      z.head.rotation.z = Math.sin(z.walkPhase * 0.48) * (z.isBrute ? 0.05 : 0.12);
+      z.head.rotation.z = Math.sin(z.walkPhase * 0.5) * 0.06 * z.walkWeight;
 
       // Keep HP bar facing the player cleanly
       if (z.hpBarGroup.visible) {

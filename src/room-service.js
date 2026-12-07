@@ -7,7 +7,6 @@ import { rollZombieLoot } from './zombies.js';
 
 const PLAYER_LIMIT = 6;
 const EDIT_LIMIT = 12000;
-const VEHICLE_LIMIT = 48;
 const DROP_LIMIT = 90;
 const DROP_LIFETIME_MS = 180000;
 const DEATH_RETENTION_MS = 20000;
@@ -74,6 +73,17 @@ function releasePlayerVehicles(room, playerId) {
 function vehicleView(v) {
   const { id, x, y, z, yaw, speed, steerAngle, headlights, braking, reversing, engineOn, panels, fuel, condition, driverId } = v;
   return { id, x, y, z, yaw, speed, steerAngle, headlights, braking, reversing, engineOn, panels, fuel, condition, driverId };
+}
+
+function nearbyVehicles(room, player) {
+  const vehicles = [];
+  for (const car of room.vehicles.values()) {
+    const [originX, originZ] = car.id.split(',').map(Number);
+    if (car.driverId === player.id ||
+        Math.hypot(car.x - player.x, car.z - player.z) <= 68 ||
+        Math.hypot(originX - player.x, originZ - player.z) <= 68) vehicles.push(vehicleView(car));
+  }
+  return vehicles;
 }
 
 function dropView(d) {
@@ -248,19 +258,21 @@ function spawnPlayer(room, player, token) {
   const sy = CITY_GROUND + 1;
   releasePlayerVehicles(room, player.id);
   Object.assign(player, { x: sx, y: sy, z: sz, yaw: 0, face: 0, driving: false, vehicleId: null,
-    alive: false, damage: 0, kills: 0, sequence: 0, seen: now, nextHit: 0, protectedUntil: now + 15000 });
+    alive: false, damage: 0, kills: 0, sequence: 0, dropGrants: [], seen: now, nextHit: 0, protectedUntil: now + 15000 });
   room.touched = now;
   nearbyChunks(room.world, player);
   return { code: room.code, id: player.id, token, seed: room.world.seed, version: CITY_GENERATOR_VERSION,
     spawn: { x: sx, y: sy, z: sz },
     revision: room.revision, deathId: room.nextDeath,
     blocks: Object.fromEntries(room.world.modifiedBlocks),
-    vehicles: [...room.vehicles.values()].map(vehicleView),
+    vehicles: nearbyVehicles(room, player),
     drops: [...room.drops.values()].map(dropView) };
 }
 
 function updatePlayer(room, player, body) {
   const now = Date.now();
+  const fresh = Number.isSafeInteger(body.sequence) && body.sequence > player.sequence;
+  const priorDriver = room.vehicles.get(player.vehicleId)?.driverId === player.id ? player.vehicleId : null;
   const state = body.state;
   if (state && [state.x, state.y, state.z, state.yaw].every(Number.isFinite) &&
       Math.abs(state.x) < 16000 && Math.abs(state.z) < 16000 && state.y > -2 && state.y < 64) {
@@ -294,8 +306,9 @@ function updatePlayer(room, player, body) {
     if (Math.abs(raw.x) >= 16000 || Math.abs(raw.z) >= 16000 || raw.y <= -2 || raw.y >= 64) continue;
     const existing = room.vehicles.get(raw.id);
     if (existing && existing.driverId && existing.driverId !== player.id) continue;
-    if (!existing && room.vehicles.size >= VEHICLE_LIMIT) continue;
     const wantsDrive = Boolean(raw.driving) && player.alive && player.vehicleId === raw.id;
+    const authoritative = !existing || (priorDriver === raw.id && (wantsDrive || fresh));
+    if (!fresh && !wantsDrive) continue;
     if (wantsDrive) {
       for (const other of room.vehicles.values()) {
         if (other.driverId === player.id && other.id !== raw.id) {
@@ -308,19 +321,29 @@ function updatePlayer(room, player, body) {
       }
     }
     const entry = existing || { id: raw.id };
-    entry.x = raw.x;
-    entry.y = raw.y;
-    entry.z = raw.z;
-    entry.yaw = raw.yaw;
-    entry.speed = Number.isFinite(raw.speed) ? Math.max(-10, Math.min(24, raw.speed)) : 0;
-    entry.steerAngle = Number.isFinite(raw.steerAngle) ? Math.max(-1.5, Math.min(1.5, raw.steerAngle)) : 0;
-    entry.headlights = Boolean(raw.headlights);
-    entry.braking = Boolean(raw.braking);
-    entry.reversing = Boolean(raw.reversing);
-    entry.engineOn = Boolean(raw.engineOn);
-    entry.panels = Number.isInteger(raw.panels) ? raw.panels & 63 : (existing?.panels ?? 0);
-    entry.fuel = Number.isFinite(raw.fuel) ? Math.max(0, Math.min(100, raw.fuel)) : (existing?.fuel ?? 70);
-    entry.condition = Number.isFinite(raw.condition) ? Math.max(0, Math.min(100, raw.condition)) : (existing?.condition ?? 85);
+    if (authoritative) {
+      entry.x = raw.x;
+      entry.y = raw.y;
+      entry.z = raw.z;
+      entry.yaw = raw.yaw;
+      entry.speed = wantsDrive && Number.isFinite(raw.speed) ? Math.max(-10, Math.min(24, raw.speed)) : 0;
+      entry.steerAngle = Number.isFinite(raw.steerAngle) ? Math.max(-1.5, Math.min(1.5, raw.steerAngle)) : 0;
+      entry.headlights = Boolean(raw.headlights);
+      entry.braking = wantsDrive && Boolean(raw.braking);
+      entry.reversing = wantsDrive && Boolean(raw.reversing);
+      entry.engineOn = wantsDrive && Boolean(raw.engineOn);
+      entry.panels = Number.isInteger(raw.panels) ? raw.panels & 63 : (existing?.panels ?? 0);
+      entry.fuel = Number.isFinite(raw.fuel) ? Math.max(0, Math.min(100, raw.fuel)) : (existing?.fuel ?? 70);
+      entry.condition = Number.isFinite(raw.condition) ? Math.max(0, Math.min(100, raw.condition)) : (existing?.condition ?? 85);
+    } else if (fresh && raw.changes) {
+      const { panelMask, fuelDelta, conditionDelta } = raw.changes;
+      if (Number.isInteger(panelMask) && Number.isInteger(raw.panels)) {
+        entry.panels = ((entry.panels & ~panelMask) | (raw.panels & panelMask)) & 63;
+      }
+      if (Number.isFinite(fuelDelta)) entry.fuel = THREE.MathUtils.clamp(entry.fuel + fuelDelta, 0, 100);
+      if (Number.isFinite(conditionDelta)) entry.condition = THREE.MathUtils.clamp(entry.condition + conditionDelta, 0, 100);
+    }
+    if (wantsDrive && priorDriver !== raw.id) entry.panels = 0;
     entry.driverId = wantsDrive ? player.id : (existing?.driverId === player.id ? null : (existing?.driverId ?? null));
     entry.updatedAt = now;
     room.vehicles.set(raw.id, entry);
@@ -333,8 +356,9 @@ function updatePlayer(room, player, body) {
     }
   }
   nearbyChunks(room.world, player);
-  if (Number.isSafeInteger(body.sequence) && body.sequence > player.sequence) {
+  if (fresh) {
     player.sequence = body.sequence;
+    player.dropGrants = [];
     for (const change of Array.isArray(body.blocks) ? body.blocks.slice(0, 48) : []) {
       if (!Array.isArray(change) || change.length !== 4) continue;
       const [x,y,z,block] = change;
@@ -363,8 +387,11 @@ function updatePlayer(room, player, body) {
       if (!Array.isArray(claim)) continue;
       const [dropId, taken] = claim;
       const drop = room.drops.get(dropId);
-      if (!drop || !Number.isInteger(taken) || taken < 1) continue;
-      drop.count -= taken;
+      if (!drop || !player.alive || player.driving || !Number.isInteger(taken) || taken < 1 ||
+          Math.hypot(drop.x - player.x, drop.y - player.y - 0.9, drop.z - player.z) > 5.5) continue;
+      const count = Math.min(taken, drop.count);
+      player.dropGrants.push({ id: drop.id, itemId: drop.itemId, ammo: drop.ammo, count });
+      drop.count -= count;
       if (drop.count <= 0) room.drops.delete(dropId);
     }
   }
@@ -375,13 +402,14 @@ function updatePlayer(room, player, body) {
   const drops = [...room.drops.values()]
     .filter(d => Math.hypot(d.x - player.x, d.z - player.z) <= 68)
     .map(dropView);
-  const vehicles = [...room.vehicles.values()].map(vehicleView);
+  const vehicles = nearbyVehicles(room, player);
   const damage = player.damage;
   player.damage = 0;
   const kills = player.kills || 0;
   player.kills = 0;
   return { clock: roomClock(room, now), revision: room.revision, deathId: room.nextDeath,
     players: [...room.players.values()].map(view), blocks, vehicles, deaths, drops, damage, kills,
+    dropGrants: body.sequence === player.sequence ? player.dropGrants : [],
     zombies: [...room.zombies.values()].map(({ id, x, y, z, yaw, hp, maxHp, variant }) =>
       ({ id, x, y, z, yaw, hp, maxHp: maxHp ?? 100, variant: variant || 'walker' })) };
 }

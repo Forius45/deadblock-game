@@ -158,6 +158,11 @@ export class Inventory {
     return this.slots.some((slot) => !slot || (slot.id === itemId && slot.count < ITEMS[itemId].stack));
   }
 
+  remainingCapacity(itemId) {
+    const stack = ITEMS[itemId].stack;
+    return this.slots.reduce((space, slot) => space + (!slot ? stack : slot.id === itemId ? stack - slot.count : 0), 0);
+  }
+
   addItem(itemId, count = 1, magazine = 0) {
     if (!Object.hasOwn(ITEMS, itemId) || !Number.isInteger(count) || count <= 0) return 0;
     const def = ITEMS[itemId];
