@@ -1,9 +1,9 @@
 {
-  "version": "2.0.6",
+  "version": "2.0.7",
   "date": "2026-12-08",
   "file": "game.html",
   "sizeKb": 2117,
-  "gameSha256": "2b4255a23bd8d60254ec74046f29ac3ff57594792432dd8c421e03c103c13301",
+  "gameSha256": "8270da70c6c2ba86aea257afaaea6f38ee6dfd663b63f98e8f52449d56a9e071",
   "launcherVersion": "2.1.0",
   "launcherFile": "launcher.exe",
   "launcherSha256": "0054dab18c245feae39d5732e16666b8cf4b417bc1b01f806875f4fbe095877c",

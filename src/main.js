@@ -3063,7 +3063,9 @@ function renderMoodles() {
   }
   if (weather.needsShelter) {
     const protectedByWarmth = weather.warmthProtects && (player.nearCampfire || player.nearBurningFurnace);
-    if (player.underRoof || protectedByWarmth) {
+    if (isCampSafe(player.pos, world.generatorVersion)) {
+      list.push('<div class="moodle safe">Лагерь защищает от непогоды</div>');
+    } else if (player.underRoof || protectedByWarmth) {
       list.push(`<div class="moodle safe">🏠 Укрытие от: ${weather.name}</div>`);
     } else {
       list.push(`<div class="moodle danger">${weather.icon} ${weather.name} (-${weather.dps} HP/с)</div>`);
@@ -3326,9 +3328,11 @@ function updateDayNight(dt) {
     if (appState === 'inventory' && activeInvTab === 'inv') renderInventoryModal();
   }
 
-  const shelterTag = weather.needsShelter
-    ? (player.underRoof || (weather.warmthProtects && warmSource) ? ' [Укрытие ✓]' : ' [ОПАСНО!]')
-    : '';
+  let shelterTag = '';
+  if (weather.needsShelter) {
+    if (isCampSafe(player.pos, world.generatorVersion)) shelterTag = ' [Защита лагеря]';
+    else shelterTag = player.underRoof || (weather.warmthProtects && warmSource) ? ' [Укрытие ✓]' : ' [ОПАСНО!]';
+  }
   const weatherText = `Погода: ${weather.name} ${weather.icon}${shelterTag}`;
   if (weatherText !== _lastHudWeather) {
     _lastHudWeather = weatherText;
