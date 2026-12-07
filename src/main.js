@@ -905,7 +905,6 @@ function openWorkbench() {
 }
 
 const VEHICLE_ACTIONS = [
-  ['seat', 'Сесть'],
   ['right_front', 'Правая передняя'],
   ['right_rear', 'Правая задняя'],
   ['glove', 'Бардачок'],
@@ -939,6 +938,32 @@ function enterVehicle(car) {
   return true;
 }
 
+function exitVehicle() {
+  const car = fleet.driver;
+  if (!car) return false;
+  if (Math.abs(car.speed) > 0.7) {
+    showToast('Остановите машину, чтобы выйти.');
+    return false;
+  }
+  const exit = fleet.exitPoint((x, y, z) =>
+    playerCollides(x, y, z) || zombieMgr.occupiesBlock(Math.floor(x), Math.floor(y), Math.floor(z)));
+  if (!exit) {
+    showToast('Выход перекрыт. Припаркуйтесь в другом месте.');
+    return false;
+  }
+  player.pos.copy(exit);
+  car.speed = 0;
+  car.engineOn = false;
+  car.braking = false;
+  car.reversing = false;
+  fleet.driver = null;
+  fleet.updateLights(car);
+  sound.engine(null);
+  updateFlashlightHUD();
+  showToast('Вы вышли из машины.');
+  return true;
+}
+
 function repairVehicle(car) {
   if (inventory.countItem('metal') < 1) {
     showToast('Для ремонта нужен 1 металлолом.');
@@ -959,7 +984,9 @@ function renderVehicleActions(car, focusAction = null) {
   el.btnVehicleRepair.classList.toggle('hidden',
     !fleet.panelOpen(car, 'hood') || !inventory.getSelectedItem()?.canRepair || car.condition >= 100);
   el.vehicleActions.replaceChildren();
-  for (const [index, [action, label]] of VEHICLE_ACTIONS.entries()) {
+  const seatAction = fleet.driver === car ? ['exit', 'Выйти'] : ['seat', 'Сесть'];
+  const actions = [seatAction, ...VEHICLE_ACTIONS];
+  for (const [index, [action, label]] of actions.entries()) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'vehicle-choice';
@@ -967,7 +994,7 @@ function renderVehicleActions(car, focusAction = null) {
     const angle = index * Math.PI / 4;
     button.style.setProperty('--wheel-x', `${50 + Math.sin(angle) * 35}%`);
     button.style.setProperty('--wheel-y', `${50 - Math.cos(angle) * 38}%`);
-    const toggle = action !== 'seat' && action !== 'trunk' && action !== 'glove';
+    const toggle = action !== seatAction[0] && action !== 'trunk' && action !== 'glove';
     const isOpen = toggle && fleet.panelOpen(car, action);
     if (toggle) button.setAttribute('aria-pressed', String(isOpen));
     button.textContent = label;
@@ -976,8 +1003,12 @@ function renderVehicleActions(car, focusAction = null) {
       if (selectedVehicle !== car || fleet.live.get(car.id) !== car) { resumePlay(); return; }
       if (action === 'seat') {
         if (enterVehicle(car)) resumePlay();
+      } else if (action === 'exit') {
+        if (fleet.driver === car && exitVehicle()) resumePlay();
       } else if (action === 'trunk' || action === 'glove') {
         openVehicleStorage(car, action);
+      } else if (Math.abs(car.speed) > 0.65) {
+        showToast('Сначала остановите машину.');
       } else if (fleet.setPanel(car, action, !fleet.panelOpen(car, action))) {
         sound.pickup();
         renderVehicleActions(car, action);
@@ -989,7 +1020,10 @@ function renderVehicleActions(car, focusAction = null) {
 }
 
 function openVehicleMenu(car) {
-  if (Math.abs(car.speed) > 0.65) { showToast('Сначала остановите машину.'); return; }
+  if (car !== fleet.driver && Math.abs(car.speed) > 0.65) {
+    showToast('Сначала остановите машину.');
+    return;
+  }
   selectedVehicle = car;
   renderVehicleActions(car);
   setAppState('vehicle');
@@ -3832,7 +3866,10 @@ renderer.domElement.addEventListener('mousedown', (e) => {
     requestPointerLockSafe();
     return;
   }
-  if (fleet.driver) return;
+  if (fleet.driver) {
+    if (e.button === 2) openVehicleMenu(fleet.driver);
+    return;
+  }
   if (e.button === 0) {
     mouseLeftDown = true;
     const item = inventory.getSelectedItem();
@@ -3932,20 +3969,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Enter') {
-    const car = fleet.driver;
-    if (car) {
-      if (Math.abs(car.speed) > 0.7) { showToast('Остановите машину, чтобы выйти.'); return; }
-      const exit = fleet.exitPoint((x, y, z) => playerCollides(x, y, z) || zombieMgr.occupiesBlock(Math.floor(x), Math.floor(y), Math.floor(z)));
-      if (!exit) { showToast('Выход перекрыт. Припаркуйтесь в другом месте.'); return; }
-      player.pos.copy(exit);
-      car.speed = 0;
-      car.engineOn = false;
-      car.braking = false;
-      car.reversing = false;
-      fleet.driver = null;
-      fleet.updateLights(car);
-      sound.engine(null);
-      showToast('Вы вышли из машины.');
+    if (fleet.driver) {
+      exitVehicle();
     } else {
       const near = fleet.nearest(player.pos);
       if (near) enterVehicle(near);
@@ -4391,6 +4416,7 @@ el.btnCloseVehicle.addEventListener('click', resumePlay);
 el.btnVehicleRepair.addEventListener('click', () => {
   const car = selectedVehicle;
   if (!car || !inventory.getSelectedItem()?.canRepair || car.condition >= 100) return;
+  if (Math.abs(car.speed) > 0.65) { showToast('Сначала остановите машину.'); return; }
   repairVehicle(car);
   renderVehicleActions(car);
 });
