@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Scene, Texture } from 'three';
 import { CAMP, CAMP_VERSION, isCampSafe } from '../src/camp.js';
 import { CAMP_SHOPS, CAPS, tradeRecipe } from '../src/camp-trade.js';
-import { RIVERSIDE_VERSION } from '../src/city.js';
+import { CITY_GENERATOR_VERSION, RIVERSIDE_VERSION } from '../src/city.js';
 import { CitySimulation } from '../src/city-npcs.js';
 import { BLOCK, ITEMS } from '../src/constants.js';
 import { Inventory } from '../src/inventory.js';
@@ -81,7 +81,7 @@ test('room shares the new camp and bandit loot and clears damage on entry to saf
   const guest = service.request('join', { code: host.code, name: 'Guest' });
   const room = service.rooms.get(host.code);
   service.nextAdvance = Infinity;
-  assert.equal(host.version, CAMP_VERSION);
+  assert.equal(host.version, CITY_GENERATOR_VERSION);
   assert.deepEqual(host.npcs, guest.npcs);
   const bandit = room.city.actors.get('bandit-0-0');
   Object.assign(bandit, { x: 8.5, y: 7, z: -9.5 });

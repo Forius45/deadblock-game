@@ -1641,6 +1641,19 @@ html, body {
   gap: 12px;
 }
 .camp-trade-header h2 { font-size: clamp(20px, 4vw, 28px); margin: 0; }
+.camp-delivery:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 9px 10px 9px 13px;
+  border-left: 3px solid var(--camp-copper);
+  background: #414333;
+}
+.camp-delivery strong { color: var(--camp-copper); }
+.camp-delivery p { margin: 4px 0 0; }
+.camp-delivery .btn { flex: 0 0 auto; }
 .camp-trade-ledger {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

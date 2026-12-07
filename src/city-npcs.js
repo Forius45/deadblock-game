@@ -1,4 +1,5 @@
-import { isCampSafe } from './camp.js';
+import { CAMP_VERSION, isCampSafe } from './camp.js';
+import { SUPPLY_SCOUTS, SupplyRun } from './supply-run.js';
 
 const FLOOR = 7.001;
 const campWalk = [[18.5, 8.5], [22.5, 8.5], [27.5, 8.5], [27.5, 12.5], [23.5, 12.5], [19.5, 12.5]];
@@ -7,7 +8,6 @@ const patrols = [
   [[7.5, 88.5], [7.5, 72.5], [37.5, 72.5], [47.5, 72.5], [47.5, 89.5]],
   [[85.5, -20.5], [85.5, -9.5], [64.5, -9.5], [47.5, -9.5], [47.5, -24.5]],
 ];
-const supplyRoute = [[21.5, 9.5], [12.5, 9.5], [8.5, 9.5], [8.5, -9.5], [-12.5, -9.5], [-30.5, -9.5]];
 
 export const NPCS = [
   { id: 'supply', name: 'Лида', role: 'supply', face: 2, home: [20.5, 4.5], yaw: Math.PI },
@@ -23,9 +23,8 @@ export const NPCS = [
     return { id: 'resident-' + index, name, role: 'resident', face: index % 6,
       home: path[waypoint], path, waypoint, offset: index };
   }),
-  { id: 'scout-kirill', name: 'Кирилл', role: 'scout', face: 0, home: [21.5, 9.5], path: supplyRoute },
-  { id: 'scout-dasha', name: 'Даша', role: 'scout', face: 1, home: [19.5, 9.5],
-    path: [[19.5, 9.5], [12.5, 9.5], [8.5, 9.5], [8.5, 25.5], [34.5, 25.5], [46.5, 25.5]] },
+  { id: 'scout-kirill', name: 'Кирилл', role: 'scout', face: 0, home: [21.5, 9.5] },
+  { id: 'scout-dasha', name: 'Даша', role: 'scout', face: 1, home: [19.5, 9.5] },
   ...patrols.flatMap((path, group) => [0, 1, 2].map((index) => ({
     id: `bandit-${group}-${index}`, name: 'Бандит', role: 'bandit', face: (group + index + 1) % 6,
     home: [path[0][0] + index * 0.64, path[0][1] + index * 1.4], path, offset: index,
@@ -42,7 +41,7 @@ function canWalk(world, npc, x, z) {
   if (npc.role === 'bandit' && isCampSafe(pos, world.generatorVersion, 1)) return false;
   for (const [dx, dz] of [[-.23, 0], [.23, 0], [0, -.23], [0, .23]]) {
     const bx = Math.floor(x + dx), bz = Math.floor(z + dz);
-    if (world.isSolid(bx, 7, bz) || world.isSolid(bx, 8, bz) || !world.isSolid(bx, 6, bz)) return false;
+    if (!world.hasChunkAt(bx, bz) || world.isSolid(bx, 7, bz) || world.isSolid(bx, 8, bz) || !world.isSolid(bx, 6, bz)) return false;
   }
   return true;
 }
@@ -66,13 +65,16 @@ export class CitySimulation {
     this.actors = new Map(NPCS.map((definition) => {
       const { id, role, home, yaw = 0, offset = 0, waypoint = 0 } = definition;
       return [id, { id, role, ...point(home), yaw, task: 'Ожидает', hp: MAX_BANDIT_HP,
+        homeX: home[0], homeZ: home[1],
         deadUntil: 0, delay: offset * 0.3, waypoint, speed: 0, nextHit: 0 }];
     }));
     this.elapsed = 0;
+    this.supply = new SupplyRun();
+    this.scouts = SUPPLY_SCOUTS.map((id) => this.actors.get(id));
   }
 
   snapshots() {
-    return [...this.actors.values()].filter((npc) => npc.hp > 0).map(({ id, x, y, z, yaw, speed, task, hp }) =>
+    return [...this.actors.values()].filter((npc) => npc.hp > 0 && (npc.role !== 'scout' || npc.materialized)).map(({ id, x, y, z, yaw, speed, task, hp }) =>
       ({ id, x, y, z, yaw, speed, task, hp }));
   }
 
@@ -102,8 +104,12 @@ export class CitySimulation {
     this.elapsed += dt;
     const night = time < 0.25 || time > 0.78;
     const vulnerable = players.filter((player) => player.alive !== false && !player.driving && !isCampSafe(player, world.generatorVersion, 1));
+    if (world.generatorVersion >= CAMP_VERSION) {
+      this.supply.update(dt, world, players, day, time, this.scouts, turnAndWalk, canWalk);
+    }
     for (const npc of this.actors.values()) {
       const def = NPC_BY_ID.get(npc.id);
+      if (def.role === 'scout') continue;
       npc.speed = 0;
       if (npc.deadUntil) {
         if (day < npc.deadUntil) continue;
@@ -122,7 +128,7 @@ export class CitySimulation {
       }
       // Only simulate collision in streamed areas. Far away, the time of day still sets the next activity.
       if (!world.hasChunkAt(npc.x, npc.z)) continue;
-      let speed = def.role === 'bandit' ? 1.3 : 1.15;
+      const speed = def.role === 'bandit' ? 1.3 : 1.15;
       const goal = point(def.path[npc.waypoint]);
       if (def.role === 'bandit') {
         let target;
@@ -146,10 +152,6 @@ export class CitySimulation {
           continue;
         }
         npc.task = 'Патрулирует район';
-      } else if (def.role === 'scout') {
-        npc.task = !night ? 'Ищет припасы' :
-          npc.waypoint === 0 && distance(npc, goal) < 0.55 ? 'Отдыхает' : 'Возвращается в «Маяк»';
-        speed = 1.65;
       } else {
         npc.task = def.role === 'guard' ? 'Обходит лагерь' : night && distance(npc, goal) < 0.55 ? 'Отдыхает' : 'По делам';
       }
@@ -158,11 +160,7 @@ export class CitySimulation {
         npc.delay -= dt;
         if (npc.delay <= 0) {
           npc.delay = 1.1 + (def.offset || 0) * 0.16;
-          if (def.role === 'scout') {
-            npc.waypoint = night ? Math.max(0, npc.waypoint - 1) : Math.min(def.path.length - 1, npc.waypoint + 1);
-          } else {
-            npc.waypoint = (npc.waypoint + 1) % def.path.length;
-          }
+          npc.waypoint = (npc.waypoint + 1) % def.path.length;
         }
         continue;
       }
@@ -171,7 +169,7 @@ export class CitySimulation {
         npc.delay -= dt;
         if (npc.delay <= 0) {
           npc.delay = 1;
-          if (def.role !== 'scout') npc.waypoint = (npc.waypoint + 1) % def.path.length;
+          npc.waypoint = (npc.waypoint + 1) % def.path.length;
         }
       }
     }

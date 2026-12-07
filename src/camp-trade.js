@@ -1,4 +1,5 @@
 export const CAPS = 'bottle_cap';
+export const SUPPLY_OFFER = { id: 'canned_food', count: 1, price: 4 };
 
 export const CAMP_SHOPS = {
   supply: {

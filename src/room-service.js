@@ -268,13 +268,15 @@ function spawnPlayer(room, player, token) {
   const sy = CITY_GROUND + 1;
   releasePlayerVehicles(room, player.id);
   Object.assign(player, { x: sx, y: sy, z: sz, yaw: 0, face: 0, driving: false, vehicleId: null,
-    alive: false, damage: 0, banditDamage: 0, kills: 0, sequence: 0, dropGrants: [], seen: now, nextHit: 0, protectedUntil: now + 15000 });
+    alive: false, damage: 0, banditDamage: 0, kills: 0, sequence: 0, dropGrants: [], supplyPurchased: false,
+    seen: now, nextHit: 0, protectedUntil: now + 15000 });
   room.touched = now;
   nearbyChunks(room.world, player);
   return { code: room.code, id: player.id, token, seed: room.world.seed, version: CITY_GENERATOR_VERSION,
     spawn: { x: sx, y: sy, z: sz },
     revision: room.revision, deathId: room.nextDeath,
     npcs: room.city.snapshots(),
+    supply: room.city.supply.market(),
     blocks: Object.fromEntries(room.world.modifiedBlocks),
     vehicles: nearbyVehicles(room, player),
     drops: [...room.drops.values()].map(dropView) };
@@ -371,6 +373,9 @@ function updatePlayer(room, player, body) {
     player.sequence = body.sequence;
     player.dropGrants = [];
     const sanctuary = isCampSafe(player, room.world.generatorVersion);
+    const trader = room.city.actors.get('supply');
+    player.supplyPurchased = body.buySupply === true && sanctuary && player.alive && !player.driving &&
+      Math.hypot(trader.x - player.x, trader.y - player.y, trader.z - player.z) <= 6 && room.city.supply.take();
     for (const change of Array.isArray(body.blocks) ? body.blocks.slice(0, 48) : []) {
       if (!Array.isArray(change) || change.length !== 4) continue;
       const [x,y,z,block] = change;
@@ -439,6 +444,8 @@ function updatePlayer(room, player, body) {
   return { clock: roomClock(room, now), revision: room.revision, deathId: room.nextDeath,
     players: [...room.players.values()].map(view), blocks, vehicles, deaths, drops, damage, banditDamage, kills,
     npcs: room.city.snapshots(),
+    supply: room.city.supply.market(),
+    supplyPurchased: body.sequence === player.sequence && player.supplyPurchased,
     dropGrants: body.sequence === player.sequence ? player.dropGrants : [],
     zombies: [...room.zombies.values()].map(({ id, x, y, z, yaw, hp, maxHp, variant }) =>
       ({ id, x, y, z, yaw, hp, maxHp: maxHp ?? 100, variant: variant || 'walker' })) };

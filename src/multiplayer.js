@@ -58,6 +58,8 @@ export class RoomClient {
     this.hits = [];
     this.npcHits = [];
     this.npcs = info.npcs || [];
+    this.supply = info.supply;
+    this.supplyOrder = null;
     this.sequence = 0;
     this.revision = info.revision;
     this.deathId = info.deathId || 0;
@@ -102,6 +104,7 @@ export class RoomClient {
     if (this.closed) return;
     this.closed = true;
     this.controller.abort();
+    this.settleSupply(false);
     for (const entry of this.players.values()) this.removePlayer(entry);
     this.players.clear();
     this.zombies.clear();
@@ -120,6 +123,18 @@ export class RoomClient {
 
   attackNpc(id, amount) {
     this.npcHits.push([id, Math.min(150, amount)]);
+  }
+
+  buySupply(settle) {
+    if (this.closed || this.supplyOrder) return false;
+    this.supplyOrder = settle;
+    return true;
+  }
+
+  settleSupply(accepted) {
+    const settle = this.supplyOrder;
+    this.supplyOrder = null;
+    settle?.(accepted);
   }
 
   removePlayer(entry) {
@@ -297,6 +312,7 @@ export class RoomClient {
         blocks,
         hits: this.hits.splice(0, 16),
         npcHits: this.npcHits.splice(0, 16),
+        buySupply: Boolean(this.supplyOrder),
         vehicles,
         claimedDrops: [...dropReceivers].map(([id, claim]) => [id, claim.count]),
         dropReceivers,
@@ -333,6 +349,8 @@ export class RoomClient {
       }
       this.applyPlayers(result.players);
       this.npcs = result.npcs || [];
+      this.supply = result.supply;
+      if (pending.buySupply) this.settleSupply(result.supplyPurchased === true);
       this.applyZombies(result.zombies, state);
       this.applyDeaths(result.deaths, state);
       for (const grant of result.dropGrants || []) dropReceivers.get(grant.id)?.receive(grant);

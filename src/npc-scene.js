@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ITEMS } from './constants.js';
 import { NPC_BY_ID } from './city-npcs.js';
 import { createAvatar } from './player-body.js';
+import { SCOUT_VIEW_DISTANCE } from './supply-run.js';
 
 export class NpcScene {
   constructor(scene) {
@@ -22,7 +23,9 @@ export class NpcScene {
     const present = new Set();
     for (const state of states) {
       const definition = NPC_BY_ID.get(state.id);
-      if (!definition || Math.hypot(state.x - observer.x, state.z - observer.z) > 49) continue;
+      if (!definition) continue;
+      const range = definition.role === 'scout' ? SCOUT_VIEW_DISTANCE : 49;
+      if (Math.hypot(state.x - observer.x, state.z - observer.z) > range) continue;
       let entry = this.visible.get(state.id);
       if (!entry) {
         let avatar = this.models.get(state.id);

@@ -25,7 +25,7 @@ function stepCost(world, from, x, y, z, canBash) {
   return cost;
 }
 
-export function findZombieRoute(world, position, destination, canBash = true) {
+export function findZombieRoute(world, position, destination, canBash = true, heights = HEIGHTS) {
   const start = { x: Math.floor(position.x), y: Math.floor(position.y + 0.05), z: Math.floor(position.z) };
   const target = { x: Math.floor(destination.x), y: Math.floor(destination.y + 0.05), z: Math.floor(destination.z) };
   const distance = (x, y, z) => Math.abs(x - target.x) + Math.abs(z - target.z) + Math.abs(y - target.y) * 1.4;
@@ -56,7 +56,7 @@ export function findZombieRoute(world, position, destination, canBash = true) {
       const x = current.x + dx;
       const z = current.z + dz;
       if (Math.abs(x - start.x) > MAX_RANGE || Math.abs(z - start.z) > MAX_RANGE || !world.hasChunkAt(x, z)) continue;
-      for (const height of HEIGHTS) {
+      for (const height of heights) {
         const y = current.y + height;
         const cost = current.cost + stepCost(world, current, x, y, z, canBash);
         const nextKey = key(x, y, z);

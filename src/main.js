@@ -28,7 +28,7 @@ import { VoxelWorld } from './world.js';
 import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND, MODERN_REAL_CITY_VERSION, REAL_CITY_VERSION, VILLAGE, cityVersionFromSave } from './city.js';
 import { REAL_CITY_BASE } from './real-city.js';
 import { CAMP, CAMP_VERSION, isCampSafe } from './camp.js';
-import { CAMP_SHOPS, CAPS, tradeRecipe } from './camp-trade.js';
+import { CAMP_SHOPS, CAPS, SUPPLY_OFFER, tradeRecipe } from './camp-trade.js';
 import { CitySimulation } from './city-npcs.js';
 import { NpcScene } from './npc-scene.js';
 import { ParticleSystem, ZombieManager, rollZombieLoot } from './zombies.js';
@@ -344,6 +344,10 @@ let citySimulation;
 let trader = null;
 const campStatus = document.querySelector('#camp-status');
 const campWallet = document.querySelector('#camp-wallet');
+const tradeDelivery = document.querySelector('#trade-delivery');
+const tradeDeliveryStatus = document.querySelector('#trade-delivery-status');
+const buyDeliveryButton = document.querySelector('#btn-buy-delivery');
+let announcedDelivery = 0;
 const inventory = new Inventory();
 const pz = new ZomboidState();
 const partyStatus = document.querySelector('#party-status');
@@ -963,6 +967,62 @@ function renderTrade() {
       return button;
     }));
   }
+  updateSupplyOffer();
+}
+
+function updateSupplyOffer() {
+  const market = party ? party.supply : citySimulation.supply.market();
+  const visible = trader?.role === 'supply' && Boolean(market);
+  tradeDelivery.hidden = !visible;
+  if (!visible) return;
+  const { stock, lastDeliveryDay, phase } = market;
+  const status = stock > 0 ? `Осталось в партии: ${stock}` :
+    lastDeliveryDay === worldStats.day ? 'Сегодняшнюю партию разобрали.' :
+    phase === 'return' ? 'Кирилл и Даша несут консервы в лагерь.' : 'Поставка ожидается около 17:00.';
+  if (tradeDeliveryStatus.textContent !== status) tradeDeliveryStatus.textContent = status;
+  const action = `Купить за ${SUPPLY_OFFER.price} кр.`;
+  if (buyDeliveryButton.textContent !== action) buyDeliveryButton.textContent = action;
+  buyDeliveryButton.disabled = stock <= 0 || Boolean(party?.supplyOrder);
+}
+
+function buySupplyDelivery() {
+  if (trader?.role !== 'supply' || !isCampSafe(player.pos, world.generatorVersion)) return;
+  const { id, count, price } = SUPPLY_OFFER;
+  const feedback = document.querySelector('#trade-feedback');
+  const slots = inventory.craftedSlots(tradeRecipe(id, count, price, true), false);
+  if (!slots) {
+    feedback.textContent = inventory.countItem(CAPS) < price ? 'Не хватает крышечек.' : 'В инвентаре нет места.';
+    return;
+  }
+  if (!party) {
+    if (!citySimulation.supply.take()) {
+      updateSupplyOffer();
+      return;
+    }
+    inventory.slots = slots;
+    feedback.textContent = 'Куплены консервы из вылазки.';
+    sound.pickup();
+    updateHotbarUI();
+    renderTrade();
+    return;
+  }
+  if (!party.buySupply((accepted) => {
+    const item = accepted ? id : CAPS;
+    const quantity = accepted ? count : price;
+    const left = quantity - inventory.addItem(item, quantity);
+    if (left > 0) dropMgr.spawn(item, left, player.pos.x, player.pos.y + 0.6, player.pos.z);
+    updateHotbarUI();
+    if (appState === 'trade') {
+      renderTrade();
+      feedback.textContent = accepted ? 'Куплены консервы из вылазки.' : 'Покупка не прошла. Крышечки возвращены.';
+    } else {
+      showToast(accepted ? 'Куплены консервы из вылазки.' : 'Покупка не прошла. Крышечки возвращены.');
+    }
+    if (accepted) sound.pickup();
+  })) return;
+  inventory.removeItem(CAPS, price);
+  feedback.textContent = 'Подтверждаем покупку…';
+  renderTrade();
 }
 
 function talkToNpc(definition) {
@@ -975,7 +1035,8 @@ function talkToNpc(definition) {
   } else if (definition.role === 'guard') {
     showToast(definition.name + ': Койки за костром. На рынке можно обменять находки на крышечки.');
   } else if (definition.role === 'scout') {
-    showToast(definition.name + ': Днём ищу припасы, с темнотой возвращаюсь в «Маяк».');
+    const task = npcScene.visible.get(definition.id)?.state.task;
+    showToast(`${definition.name} · ${task || 'Собирается к торговому центру'}`);
   } else {
     showToast(definition.name + ': В «Маяке» можно передохнуть. За воротами держитесь настороже.');
   }
@@ -1591,6 +1652,7 @@ function resetSession() {
   wildlifeMgr.clearAll();
   npcScene.clear();
   citySimulation = new CitySimulation();
+  announcedDelivery = 0;
   campStatus.classList.add('hidden');
   lootedShelves.clear();
   chestStorage.clear();
@@ -1726,6 +1788,7 @@ function continueSavedGame() {
   world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, cityVersionFromSave(data), data.vehicles?.moved);
   inventory.deserialize(data.inventory);
   citySimulation.restore(data.cityNpcDeaths);
+  if (world.generatorVersion >= CAMP_VERSION) citySimulation.supply.restore(data.citySupplyRun, citySimulation.scouts);
   avatar.setBackpack(inventory.backpack);
   if (Array.isArray(data.lootedShelves)) {
     for (const k of data.lootedShelves) if (typeof k === 'string') lootedShelves.add(k);
@@ -1806,6 +1869,7 @@ function performSave(silent = false) {
     modifiedBlocks: world.getModifiedBlocksObject(),
     inventory: inventory.serialize(),
     cityNpcDeaths: citySimulation.serialize(),
+    citySupplyRun: world.generatorVersion >= CAMP_VERSION ? citySimulation.supply.serialize(citySimulation.scouts) : undefined,
     drops: dropMgr.serialize(),
     vehicles: fleet.serialize(),
     lootedShelves: [...lootedShelves],
@@ -3697,6 +3761,12 @@ function tick(now) {
       zombieMgr.zombies.map((zombie) => zombie.group.position));
     }
     npcScene.update(party ? party.npcs : citySimulation.snapshots(), dt, player.pos);
+    const market = party ? party.supply : citySimulation.supply.market();
+    if (campSafe && market?.lastDeliveryDay > announcedDelivery) {
+      announcedDelivery = market.lastDeliveryDay;
+      showToast(market.stock > 0 ? 'Кирилл и Даша принесли консервы. Ищите новую партию у Лиды.' : 'Сегодняшнюю поставку у Лиды уже разобрали.');
+    }
+    if (appState === 'trade' && trader?.role === 'supply') updateSupplyOffer();
   }
 
   // 3. Survival Stats Drain + Project Zomboid Health Conditions + Hazardous Weather Damage!
@@ -4776,6 +4846,7 @@ el.btnToMain.addEventListener('click', () => {
 el.btnCloseInv.addEventListener('click', resumePlay);
 el.btnCloseVehicle.addEventListener('click', resumePlay);
 document.querySelector('#btn-close-trade').addEventListener('click', resumePlay);
+buyDeliveryButton.addEventListener('click', buySupplyDelivery);
 el.btnVehicleRepair.addEventListener('click', () => {
   const car = selectedVehicle;
   if (!car || !canRepairFromMenu(car)) return;
