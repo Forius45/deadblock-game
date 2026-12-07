@@ -56,6 +56,8 @@ export class RoomClient {
     this.dirtyVehicles = new Map();
     this.claimedDrops = new Map();
     this.hits = [];
+    this.npcHits = [];
+    this.npcs = info.npcs || [];
     this.sequence = 0;
     this.revision = info.revision;
     this.deathId = info.deathId || 0;
@@ -114,6 +116,10 @@ export class RoomClient {
       this.transport.request('leave', { code: this.info.code, token: this.info.token }, AbortSignal.timeout(1500))
         .catch(() => {}).finally(() => this.transport.close?.());
     }
+  }
+
+  attackNpc(id, amount) {
+    this.npcHits.push([id, Math.min(150, amount)]);
   }
 
   removePlayer(entry) {
@@ -290,6 +296,7 @@ export class RoomClient {
         sequence: ++this.sequence,
         blocks,
         hits: this.hits.splice(0, 16),
+        npcHits: this.npcHits.splice(0, 16),
         vehicles,
         claimedDrops: [...dropReceivers].map(([id, claim]) => [id, claim.count]),
         dropReceivers,
@@ -325,6 +332,7 @@ export class RoomClient {
         if (revoked) this.handlers.vehicleRevoked?.(revoked);
       }
       this.applyPlayers(result.players);
+      this.npcs = result.npcs || [];
       this.applyZombies(result.zombies, state);
       this.applyDeaths(result.deaths, state);
       for (const grant of result.dropGrants || []) dropReceivers.get(grant.id)?.receive(grant);

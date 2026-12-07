@@ -1,13 +1,14 @@
 import { BLOCK, CHUNK_SIZE, WORLD_SIZE_Y } from './constants.js';
 import { buildLegacyCityBlock } from './city-legacy.js';
 import { paintRealCityChunk, paintRiversideChunk } from './real-city.js';
+import { CAMP_VERSION, paintCamp } from './camp.js';
 
 export const CITY_GROUND = 6;
 export const PROCEDURAL_CITY_VERSION = 8;
 export const REAL_CITY_VERSION = 9;
 export const MODERN_REAL_CITY_VERSION = 10;
 export const RIVERSIDE_VERSION = 11;
-export const CITY_GENERATOR_VERSION = RIVERSIDE_VERSION;
+export const CITY_GENERATOR_VERSION = CAMP_VERSION;
 export const ANTIGRAVITY_CITY_VERSION = 4;
 const ANTIGRAVITY_WORLD_HEIGHT = 36;
 
@@ -896,7 +897,10 @@ export function generateCityChunk(originX, originZ, setLocal, randomAt, version 
   const paintMap = version >= RIVERSIDE_VERSION ? paintRiversideChunk : paintRealCityChunk;
   if (version >= REAL_CITY_VERSION && paintMap(originX, originZ, setLocal, CITY_GROUND, registerCar,
     (set, x, y, z, rng) => addTree(set, x, y, z, true, rng, WORLD_SIZE_Y),
-    (set, x, z, alongX) => streetWreck(set, x, z, alongX, PROCEDURAL_CITY_VERSION), randomAt, version > REAL_CITY_VERSION)) return;
+    (set, x, z, alongX) => streetWreck(set, x, z, alongX, PROCEDURAL_CITY_VERSION), randomAt, version > REAL_CITY_VERSION)) {
+    if (version >= CAMP_VERSION) paintCamp(originX, originZ, CHUNK_SIZE, setLocal, CITY_GROUND, WORLD_SIZE_Y);
+    return;
+  }
   for (let lx = 0; lx < CHUNK_SIZE; lx++) {
     for (let lz = 0; lz < CHUNK_SIZE; lz++) {
       setLocal(lx, 0, lz, BLOCK.BEDROCK);

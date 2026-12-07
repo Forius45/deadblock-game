@@ -264,6 +264,7 @@ export const WEATHER = {
 
 // Item catalog (with Project Zomboid weights & expanded tools!)
 export const ITEMS = {
+  bottle_cap: { id: 'bottle_cap', name: 'Бутылочная крышечка', type: 'material', stack: 250, weight: 0.001 },
   axe: {
     id: 'axe',
     name: 'Пожарный топор',

@@ -27,6 +27,10 @@ import {
 import { VoxelWorld } from './world.js';
 import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND, MODERN_REAL_CITY_VERSION, REAL_CITY_VERSION, VILLAGE, cityVersionFromSave } from './city.js';
 import { REAL_CITY_BASE } from './real-city.js';
+import { CAMP, CAMP_VERSION, isCampSafe } from './camp.js';
+import { CAMP_SHOPS, CAPS, tradeRecipe } from './camp-trade.js';
+import { CitySimulation } from './city-npcs.js';
+import { NpcScene } from './npc-scene.js';
 import { ParticleSystem, ZombieManager, rollZombieLoot } from './zombies.js';
 import { WildlifeManager } from './wildlife.js';
 import { DropManager } from './drops.js';
@@ -119,6 +123,7 @@ const el = {
   btnCloseVehicle: document.getElementById('btn-close-vehicle'),
   menuFurnace: document.getElementById('menu-furnace'),
   menuWorkbench: document.getElementById('menu-workbench'),
+  menuTrade: document.getElementById('menu-trade'),
   menuGameover: document.getElementById('menu-gameover'),
   menuExit: document.getElementById('menu-exit'),
   furnaceSlotInput: document.getElementById('furnace-slot-input'),
@@ -334,6 +339,11 @@ const zombieMgr = new ZombieManager(scene, world, particles);
 zombieMgr.vehicles = fleet;
 const wildlifeMgr = new WildlifeManager(scene, world, particles);
 wildlifeMgr.vehicles = fleet;
+const npcScene = new NpcScene(scene);
+let citySimulation;
+let trader = null;
+const campStatus = document.querySelector('#camp-status');
+const campWallet = document.querySelector('#camp-wallet');
 const inventory = new Inventory();
 const pz = new ZomboidState();
 const partyStatus = document.querySelector('#party-status');
@@ -478,6 +488,7 @@ function hideAllScreens() {
   el.menuVehicle.classList.add('hidden');
   if (el.menuFurnace) el.menuFurnace.classList.add('hidden');
   if (el.menuWorkbench) el.menuWorkbench.classList.add('hidden');
+  el.menuTrade.classList.add('hidden');
   netMenu.classList.add('hidden');
   inviteMenu.classList.add('hidden');
   el.menuGameover.classList.add('hidden');
@@ -906,6 +917,70 @@ function openWorkbench() {
   setAppState('workbench');
 }
 
+function renderTrade() {
+  const shop = CAMP_SHOPS[trader?.role];
+  if (!shop) return;
+  document.querySelector('#trade-title').textContent = shop.title;
+  document.querySelector('#trade-cap-icon').src = itemIcons[CAPS];
+  document.querySelector('#trade-wallet').textContent = inventory.countItem(CAPS) + ' кр.';
+  const wallet = inventory.countItem(CAPS);
+  for (const [type, buying] of [['buy', true], ['sell', false]]) {
+    const list = document.querySelector('#trade-' + type);
+    list.replaceChildren(...shop[type].map(([id, count, price]) => {
+      const recipe = tradeRecipe(id, count, price, buying);
+      const label = ITEMS[id].name + (count > 1 ? ' × ' + count : '');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'camp-offer';
+      const icon = document.createElement('img');
+      icon.src = itemIcons[id];
+      icon.alt = '';
+      icon.width = icon.height = 31;
+      const itemName = document.createElement('span');
+      itemName.textContent = label;
+      const amount = document.createElement('strong');
+      amount.textContent = (buying ? '−' : '+') + price + ' кр.';
+      button.append(icon, itemName, amount);
+      button.setAttribute('aria-label', (buying ? 'Купить ' : 'Продать ') + label + ' за ' + price + ' крышечек');
+      const missing = buying ? wallet < price : inventory.countItem(id) < count;
+      if (missing) button.setAttribute('aria-disabled', 'true');
+      button.addEventListener('click', () => {
+        const feedback = document.querySelector('#trade-feedback');
+        if (!isCampSafe(player.pos, world.generatorVersion)) return;
+        const slots = inventory.craftedSlots(recipe, false);
+        if (!slots) {
+          feedback.textContent = missing ? (buying ? 'Не хватает крышечек.' : 'У вас нет нужного количества.') : 'В инвентаре нет места.';
+          return;
+        }
+        inventory.slots = slots;
+        updateHotbarUI();
+        updateWeaponHUD();
+        sound.pickup();
+        renderTrade();
+        list.children[shop[type].findIndex((offer) => offer[0] === id)]?.focus();
+        feedback.textContent = (buying ? 'Куплено: ' : 'Продано: ') + label;
+      });
+      return button;
+    }));
+  }
+}
+
+function talkToNpc(definition) {
+  if (CAMP_SHOPS[definition.role] && isCampSafe(player.pos, world.generatorVersion)) {
+    trader = definition;
+    document.querySelector('#trade-feedback').textContent = '';
+    setAppState('trade');
+  } else if (definition.role === 'medic' && isCampSafe(player.pos, world.generatorVersion)) {
+    trySleep();
+  } else if (definition.role === 'guard') {
+    showToast(definition.name + ': Койки за костром. На рынке можно обменять находки на крышечки.');
+  } else if (definition.role === 'scout') {
+    showToast(definition.name + ': Днём ищу припасы, с темнотой возвращаюсь в «Маяк».');
+  } else {
+    showToast(definition.name + ': В «Маяке» можно передохнуть. За воротами держитесь настороже.');
+  }
+}
+
 const VEHICLE_ACTIONS = [
   ['right_front', 'Правая передняя'],
   ['right_rear', 'Правая задняя'],
@@ -1211,7 +1286,7 @@ function searchShelf(x, y, z) {
       return state / 4294967296;
     };
     const positions = slots.map((_, index) => index);
-    for (const item of inventory.rollShelfLoot(random)) {
+    for (const item of inventory.rollShelfLoot(random, world.generatorVersion >= CAMP_VERSION)) {
       const [position] = positions.splice(Math.floor(random() * positions.length), 1);
       slots[position] = item;
     }
@@ -1321,6 +1396,7 @@ function setAppState(nextState) {
     fleet.setPanel(openStorage.car, 'trunk', false);
   }
   if (nextState !== 'vehicle') selectedVehicle = null;
+  if (nextState !== 'trade') trader = null;
   appState = nextState;
   hideAllScreens();
   clearInput();
@@ -1395,6 +1471,12 @@ function setAppState(nextState) {
     el.menuVehicle.classList.remove('hidden');
     exitPointerLockSafe();
     el.btnCloseVehicle.focus({ preventScroll: true });
+  } else if (nextState === 'trade') {
+    el.hud.classList.remove('hidden');
+    el.menuTrade.classList.remove('hidden');
+    renderTrade();
+    exitPointerLockSafe();
+    document.querySelector('#btn-close-trade').focus({ preventScroll: true });
   } else if (nextState === 'chest') {
     el.hud.classList.remove('hidden');
     if (el.menuChest) el.menuChest.classList.remove('hidden');
@@ -1507,6 +1589,9 @@ function resetSession() {
   avatar.setBackpack(null);
   zombieMgr.clearAll();
   wildlifeMgr.clearAll();
+  npcScene.clear();
+  citySimulation = new CitySimulation();
+  campStatus.classList.add('hidden');
   lootedShelves.clear();
   chestStorage.clear();
   furnaceMgr.clear();
@@ -1542,8 +1627,10 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
   const seed = room?.seed ?? Math.floor(Math.random() * 900000) + 10000;
   const version = room?.version ?? Number(document.querySelector('#world-map').value);
   world.generate(seed, room?.blocks, 8, 8, version);
-  baseWaypoint = { ...(world.generatorVersion >= REAL_CITY_VERSION ? REAL_CITY_BASE : CITY_BASE) };
+  const waypoint = world.generatorVersion >= CAMP_VERSION ? CAMP : world.generatorVersion >= REAL_CITY_VERSION ? REAL_CITY_BASE : CITY_BASE;
+  baseWaypoint = { x: waypoint.x, z: waypoint.z };
   inventory.giveStarterKit(pz.getProfession(), pz.hasTrait('smoker'));
+  if (world.generatorVersion >= CAMP_VERSION) inventory.addItem(CAPS, 14);
 
   const spawnX = Number.isFinite(room?.spawn?.x) ? room.spawn.x : 8.5;
   const spawnZ = Number.isFinite(room?.spawn?.z) ? room.spawn.z : 8.5;
@@ -1598,10 +1685,11 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
             showToast(atmosphere.getWeather().warn || 'Погода прояснилась.');
           }
         }
-        if (result.damage && player.hp > 0) {
+        if (result.damage && player.hp > 0 && !isCampSafe(player.pos, world.generatorVersion)) {
           if (fleet.driver) fleet.damage(fleet.driver, Math.ceil(result.damage / 5));
           else handlePlayerDamage(result.damage, 'Вас растерзали зомби.', true);
         }
+        if (result.banditDamage) handlePlayerDamage(result.banditDamage, 'Вас одолели бандиты.');
         if (result.kills) {
           worldStats.kills += result.kills;
           el.hudKills.textContent = 'Зомби убито: ' + worldStats.kills;
@@ -1622,7 +1710,8 @@ function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTrait
     fleet.sync(player.pos, true);
   }
   resumePlay();
-  showToast('День 1: проверьте лагерь в сквере по метке на карте. Ищите ящики с припасами в зданиях.');
+  showToast(world.generatorVersion >= CAMP_VERSION ? 'Лагерь «Маяк» отмечен на радаре. Вход со стороны проспекта.' :
+    'День 1: проверьте лагерь в сквере по метке на карте. Ищите ящики с припасами в зданиях.');
 }
 
 function continueSavedGame() {
@@ -1636,6 +1725,7 @@ function continueSavedGame() {
   const saved = data.player;
   world.generate(Number.isInteger(data.seed) ? data.seed : 42019, data.modifiedBlocks, saved.x, saved.z, cityVersionFromSave(data), data.vehicles?.moved);
   inventory.deserialize(data.inventory);
+  citySimulation.restore(data.cityNpcDeaths);
   avatar.setBackpack(inventory.backpack);
   if (Array.isArray(data.lootedShelves)) {
     for (const k of data.lootedShelves) if (typeof k === 'string') lootedShelves.add(k);
@@ -1715,6 +1805,7 @@ function performSave(silent = false) {
     generatorVersion: world.generatorVersion,
     modifiedBlocks: world.getModifiedBlocksObject(),
     inventory: inventory.serialize(),
+    cityNpcDeaths: citySimulation.serialize(),
     drops: dropMgr.serialize(),
     vehicles: fleet.serialize(),
     lootedShelves: [...lootedShelves],
@@ -2241,6 +2332,7 @@ function onAnimalKilled(animal, pos) {
 }
 
 function fireGun(item) {
+  if (isCampSafe(player.pos, world.generatorVersion)) return;
   if (player.reloading || player.attackCooldown > 0) return;
   const slot = inventory.getSelectedSlot();
   const inMag = slot.ammo;
@@ -2297,9 +2389,14 @@ function fireGun(item) {
     const maxDist = blockHit ? Math.max(0, blockHit.dist - 0.00001) : item.range;
     const zHit = zombieMgr.raycastHit(origin, dir, maxDist);
     const aHit = wildlifeMgr.raycastHit(origin, dir, zHit ? zHit.dist : maxDist);
+    const npcHit = npcScene.aimAt(origin, dir, Math.min(aHit?.dist ?? maxDist, zHit?.dist ?? maxDist), true);
 
     let tracerEnd;
-    if (aHit && (!zHit || aHit.dist < zHit.dist)) {
+    if (npcHit) {
+      hitAny = true;
+      tracerEnd = npcHit.point;
+      damageBandit(npcHit, Math.round(item.damage * (1 + aimSkill * 0.08)));
+    } else if (aHit && (!zHit || aHit.dist < zHit.dist)) {
       hitAny = true;
       tracerEnd = aHit.point;
       const dmg = Math.round(item.damage * (1 + aimSkill * 0.08));
@@ -2347,7 +2444,7 @@ function findMeleeTarget(origin, direction, range) {
 }
 
 function tryMeleeAttack(item, target) {
-  if (player.attackCooldown > 0) return false;
+  if (player.attackCooldown > 0 || isCampSafe(player.pos, world.generatorVersion)) return false;
   const range = item?.range || 2.3;
   const fatiguePenalty = player.fatigue < 25 ? 0.7 : 1.0;
   const skillMult = 1 + pz.getSkillLevel('melee') * 0.10 + (pz.hasTrait('strong') ? 0.15 : 0);
@@ -2355,6 +2452,16 @@ function tryMeleeAttack(item, target) {
   const origin = eye.clone();
   const dir = getCameraDir();
   const zHit = target ?? findMeleeTarget(origin, dir, range);
+  const npcHit = aimAtNpc(origin, dir, Math.min(zHit?.dist ?? range, range), true);
+  if (npcHit) {
+    player.attackCooldown = item?.cooldown || 0.42;
+    player.swingT = 1;
+    player.stamina = Math.max(0, player.stamina - 4);
+    sound.swing();
+    damageBandit(npcHit, dmg);
+    gainSkillXp('melee', 7);
+    return true;
+  }
   if (zHit) {
     player.attackCooldown = item?.cooldown || 0.42;
     player.swingT = 1.0;
@@ -2437,6 +2544,19 @@ function tryShove() {
 }
 
 function trySleep(bed = null) {
+  if (isCampSafe(player.pos, world.generatorVersion)) {
+    player.fatigue = 100;
+    player.stamina = 100;
+    player.exhausted = false;
+    player.panic = 0;
+    player.hunger = Math.max(player.hunger, 60);
+    player.thirst = Math.max(player.thirst, 60);
+    player.hp = Math.max(player.hp, Math.ceil(pz.getMaxHp() * 0.7));
+    sound.consume();
+    performSave(true);
+    showToast('Вы отдохнули в «Маяке». Бодрость и силы восстановлены.');
+    return;
+  }
   if (zombieMgr.hasZombieNear(player.pos, 13)) {
     showToast('Нельзя спать: рядом зомби!');
     return;
@@ -2474,6 +2594,7 @@ function trySleep(bed = null) {
 }
 
 function breakBlock(x, y, z, blockId) {
+  if (isCampSafe({ x, y, z }, world.generatorVersion)) return;
   const info = BLOCK_INFO[blockId];
   if (world.getBlock(x, y, z) !== blockId || !info || !Number.isFinite(info.hardness)) return;
 
@@ -2519,7 +2640,7 @@ function breakBlock(x, y, z, blockId) {
     dropMgr.spawn('fuel_can', 1, x + .5, y + .45, z + .5, { notify: true });
   }
   if (info.isCrate) {
-    const drops = inventory.rollCrateLoot(false);
+    const drops = inventory.rollCrateLoot(false, world.generatorVersion >= CAMP_VERSION);
     for (const d of drops) {
       dropMgr.spawn(d.id, d.count, x + 0.5, y + 0.45, z + 0.5, { notify: true });
     }
@@ -2565,10 +2686,35 @@ function dropItem(index) {
   updateWeaponHUD();
 }
 
+function aimAtNpc(origin, direction, range, hostileOnly = false) {
+  if (!npcScene.visible.size || fleet.driver) return null;
+  const hit = npcScene.aimAt(origin, direction, range, hostileOnly);
+  return hit && !world.raycast(origin, direction, hit.dist, true) ? hit : null;
+}
+
+function damageBandit(hit, damage) {
+  if (party) party.attackNpc(hit.definition.id, damage);
+  else {
+    const loot = citySimulation.hurt(hit.definition.id, damage, worldStats.day);
+    if (loot) {
+      dropMgr.spawn(loot.itemId, loot.count, loot.x, loot.y, loot.z, { notify: true });
+      showToast('Бандит побеждён. Подберите крышечки.');
+    }
+  }
+  particles.burst(hit.point, 0x7d2420, 6, 2.4);
+  sound.zombieHit();
+  player.hitmarkerTimer = 0.15;
+}
+
 function handleRightClick() {
   if (appState !== 'playing') return;
   const origin = eye.clone();
   const dir = getCameraDir();
+  const npcHit = aimAtNpc(origin, dir, 4.5);
+  if (npcHit) {
+    talkToNpc(npcHit.definition);
+    return;
+  }
   const hit = world.raycast(origin, dir, 5.0, false, true);
 
   const car = fleet.aimAt(origin, dir);
@@ -2688,6 +2834,10 @@ function handleRightClick() {
     const px = hit.x + hit.nx;
     const py = hit.y + hit.ny;
     const pz = hit.z + hit.nz;
+    if (isCampSafe({ x: px, y: py, z: pz }, world.generatorVersion)) {
+      showToast('В лагере нельзя застраивать проходы.');
+      return;
+    }
     if (!world.inBounds(px, py, pz) || world.getBlock(px, py, pz) !== BLOCK.AIR) return;
     const bInfo = BLOCK_INFO[item.blockId];
     if (bInfo?.solid && (blockOverlapsPlayer(px, py, pz) || zombieMgr.occupiesBlock(px, py, pz))) return;
@@ -2846,6 +2996,9 @@ function useConsumable(index) {
     showToast('🤢 Пищевое отравление! Лучше готовить и кипятить у Костра.');
   }
   inventory.consumeSlot(index);
+  if (item.id === 'water' && world.generatorVersion >= CAMP_VERSION && inventory.addItem(CAPS, 1) === 0) {
+    dropMgr.spawn(CAPS, 1, player.pos.x, player.pos.y + 0.8, player.pos.z);
+  }
   player.swingT = 0.8;
   sound.consume();
   if (!item.givesSkillXp) showToast(`Использовано: ${item.name}`);
@@ -2855,9 +3008,11 @@ function useConsumable(index) {
 }
 
 function handlePlayerDamage(amount, reason = 'Вас растерзали зомби.', fromZombie = false) {
+  if (isCampSafe(player.pos, world.generatorVersion)) return;
   const isLiveSession =
     appState === 'playing' ||
     appState === 'vehicle' ||
+    appState === 'trade' ||
     appState === 'inventory' ||
     appState === 'chest' ||
     appState === 'furnace' ||
@@ -3405,6 +3560,7 @@ function tick(now) {
   const weather = atmosphere.getWeather();
   const weatherExposed =
     weather.needsShelter &&
+    !isCampSafe(player.pos, world.generatorVersion) &&
     !player.underRoof &&
     !(weather.warmthProtects && (player.nearCampfire || player.nearBurningFurnace));
 
@@ -3522,6 +3678,23 @@ function tick(now) {
     avatar.scale.y=.90;
   }
   avatar.pose(walking ? player.bobPhase : 0, Boolean(driving), player.swingT);
+  const campSafe = isCampSafe(player.pos, world.generatorVersion);
+  campStatus.classList.toggle('hidden', !campSafe);
+  if (campSafe) {
+    const wallet = ' · ' + inventory.countItem(CAPS) + ' кр.';
+    if (campWallet.textContent !== wallet) campWallet.textContent = wallet;
+  }
+  if (world.generatorVersion >= CAMP_VERSION) {
+    if (!party) {
+      citySimulation.update(dt, world, [{
+        x: player.pos.x, y: player.pos.y, z: player.pos.z, alive: player.hp > 0, driving: Boolean(driving), crouch: player.crouching,
+      }], worldStats.day, worldStats.timeOfDay, (from, to) => zombieMgr.hasClearSight(from, to),
+      (_target, amount) => handlePlayerDamage(amount, 'Вас одолели бандиты.'),
+      zombieMgr.zombies.map((zombie) => zombie.group.position));
+    }
+    npcScene.update(party ? party.npcs : citySimulation.snapshots(), dt, player.pos);
+  }
+
   // 3. Survival Stats Drain + Project Zomboid Health Conditions + Hazardous Weather Damage!
   const drainMult = sprinting ? 1.55 : 1.0;
   const metabMult = 1 - (pz.getProfession().metabolismBonus || 0);
@@ -3535,7 +3708,7 @@ function tick(now) {
   if (forageCooldown > 0) forageCooldown = Math.max(0, forageCooldown - dt);
 
   // Hazardous weather damage when exposed outside!
-  if (weatherExposed && weather.dps > 0) {
+  if (!campSafe && weatherExposed && weather.dps > 0) {
     player.hp -= weather.dps * dt;
     if (weather.panicRate) player.panic = Math.min(100, player.panic + weather.panicRate * dt);
     player.weatherHurtTimer -= dt;
@@ -3556,14 +3729,14 @@ function tick(now) {
     player.weatherHurtTimer = 0;
   }
 
-  if (player.hunger <= 0) {
+  if (!campSafe && player.hunger <= 0) {
     player.hp -= 1.8 * dt;
     if (player.hp <= 0) {
       handlePlayerDamage(1, 'Вы погибли от голода.');
       return;
     }
   }
-  if (player.thirst <= 0) {
+  if (!campSafe && player.thirst <= 0) {
     player.hp -= 2.3 * dt;
     if (player.hp <= 0) {
       handlePlayerDamage(1, 'Вы погибли от жажды.');
@@ -3595,6 +3768,7 @@ function tick(now) {
   const origin = eye;
   const dir = getCameraDir();
   const blockHit = driving ? null : world.raycast(origin, dir, 5.0);
+  const npcTarget = aimAtNpc(origin, dir, 4.5);
 
   const foliage = blockHit?.blockId === BLOCK.JUNGLE_BUSH || blockHit?.blockId === BLOCK.VINES;
   const interact = foliage ? world.raycast(origin, dir, 5, false, true) : null;
@@ -3694,9 +3868,21 @@ function tick(now) {
     fireGun(held);
   }
 
-  if (inControl && mouseLeftDown && (!held || held.type !== 'gun')) {
+  const hostileTarget = !npcTarget && aimAtNpc(origin, dir, 14, true);
+  if (npcTarget) {
+    const { definition, state } = npcTarget;
+    const hint = CAMP_SHOPS[definition.role] ? 'Торговать' : definition.role === 'medic' ? 'Отдохнуть' : 'Поговорить';
+    const activity = hint === 'Поговорить' ? ' · ' + state.task : '';
+    el.targetInfo.textContent = `${definition.name}${activity} [ПКМ] ${hint}`;
+    el.targetInfo.classList.remove('hidden');
+  } else if (hostileTarget) {
+    el.targetInfo.textContent = `Бандит · ${hostileTarget.state.task}`;
+    el.targetInfo.classList.remove('hidden');
+  }
+
+  if (!campSafe && inControl && mouseLeftDown && (!held || held.type !== 'gun')) {
     const zHit = findMeleeTarget(origin, dir, held?.range || 2.3);
-    if (zHit) {
+    if (zHit || aimAtNpc(origin, dir, held?.range || 2.3, true)) {
       resetMining();
       tryMeleeAttack(held, zHit);
     } else if (blockHit) {
@@ -3851,14 +4037,14 @@ function tick(now) {
   player.infected = pz.hasInfectedWound();
   if (viewingHealth && healthState() !== previousHealth) renderHealthPanel();
 
-  if (pzTick.woundDps > 0) {
+  if (!campSafe && pzTick.woundDps > 0) {
     player.hp -= pzTick.woundDps * dt;
     if (player.hp <= 0) {
       handlePlayerDamage(1, 'Вы истекли кровью (перевязывайте раны в панели [T] или Бинтом!).');
       return;
     }
   }
-  if (pzTick.infectionDps + pzTick.sicknessDps > 0) {
+  if (!campSafe && pzTick.infectionDps + pzTick.sicknessDps > 0) {
     player.hp -= (pzTick.infectionDps + pzTick.sicknessDps) * dt;
     if (player.hp <= 0) {
       handlePlayerDamage(1, 'Вы погибли от инфекции / отравления (нужны Антибиотики!).');
@@ -4079,7 +4265,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
 
   if (e.code === 'Escape') {
-    if (appState === 'vehicle' || appState === 'inventory' || appState === 'chest' || appState === 'furnace' || appState === 'workbench' || appState === 'paused') {
+    if (appState === 'vehicle' || appState === 'trade' || appState === 'inventory' || appState === 'chest' || appState === 'furnace' || appState === 'workbench' || appState === 'paused') {
       resumePlay();
     } else if (appState === 'settings') {
       setAppState(settingsReturnTo);
@@ -4585,6 +4771,7 @@ el.btnToMain.addEventListener('click', () => {
 
 el.btnCloseInv.addEventListener('click', resumePlay);
 el.btnCloseVehicle.addEventListener('click', resumePlay);
+document.querySelector('#btn-close-trade').addEventListener('click', resumePlay);
 el.btnVehicleRepair.addEventListener('click', () => {
   const car = selectedVehicle;
   if (!car || !canRepairFromMenu(car)) return;

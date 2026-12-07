@@ -1285,6 +1285,21 @@ export function createItemIcons(atlasCanvas) {
     }
   }
 
+  icons.bottle_cap = makeIcon((c) => {
+    c.fillStyle = '#522d21';
+    c.fillRect(11, 18, 42, 34);
+    c.fillRect(16, 13, 32, 42);
+    c.fillStyle = '#ad5937';
+    c.fillRect(11, 23, 42, 21);
+    c.fillStyle = '#d78a56';
+    c.fillRect(15, 17, 34, 26);
+    c.fillStyle = '#e9b985';
+    c.fillRect(22, 23, 20, 4);
+    c.fillRect(19, 27, 4, 9);
+    c.fillStyle = '#704434';
+    for (let x = 14; x < 50; x += 6) c.fillRect(x, 44, 3, 5);
+  });
+
   // Fire Axe (64x64 HD pixel)
   icons.axe = makeIcon((c) => {
     for (let i = 0; i < 42; i += 2) {

@@ -293,7 +293,7 @@ export class Inventory {
     return true;
   }
 
-  rollCrateLoot(autoAdd = false) {
+  rollCrateLoot(autoAdd = false, caps = false) {
     const drops = [];
     // Guaranteed food, water, or PZ medical item
     const roll1 = Math.random();
@@ -332,6 +332,7 @@ export class Inventory {
     }
 
     if (Math.random() < 0.42) drops.push({ id: 'battery', count: 1 });
+    if (caps) drops.push({ id: 'bottle_cap', count: 2 + Math.floor(Math.random() * 5) });
 
     if (autoAdd) {
       for (const d of drops) {
@@ -341,7 +342,7 @@ export class Inventory {
     return drops;
   }
 
-  rollShelfLoot(random = Math.random) {
+  rollShelfLoot(random = Math.random, caps = false) {
     const drops = [];
     const primary = random();
     if (primary < 0.26) drops.push({ id: 'canned_food', count: 1 + (random() < 0.35 ? 1 : 0) });
@@ -374,6 +375,7 @@ export class Inventory {
     else if (find < .38) drops.push({ id: 'coffee', count: 1 });
     else if (find < .52) drops.push({ id: 'jerky', count: 2 });
     if (random() < 0.30) drops.push({ id: 'battery', count: 1 });
+    if (caps && random() < 0.45) drops.push({ id: 'bottle_cap', count: 1 + Math.floor(random() * 4) });
     return drops;
   }
 

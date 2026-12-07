@@ -1620,3 +1620,64 @@ html, body {
   line-height: 1.15;
   text-align: center;
 }
+.camp-trade {
+  --camp-paper: #e6d9bb;
+  --camp-row: #252921;
+  --camp-edge: #5a5e48;
+  --camp-copper: #dbab73;
+  width: min(840px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+  background: #30362c;
+  color: var(--camp-paper);
+  border: 2px solid var(--camp-edge);
+  box-shadow: 0 15px 48px #10130dc4;
+  padding: clamp(12px, 3vw, 23px);
+}
+.camp-trade-header, .camp-trade-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.camp-trade-header h2 { font-size: clamp(20px, 4vw, 28px); margin: 0; }
+.camp-trade-ledger {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(9px, 2vw, 20px);
+  margin-block: 12px;
+}
+.camp-trade-ledger h3 {
+  border-bottom: 1px solid var(--camp-edge);
+  padding-bottom: 7px;
+  margin: 0 0 7px;
+  font-size: 15px;
+}
+.camp-offer {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 31px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  padding: 4px 8px;
+  margin-bottom: 3px;
+  color: inherit;
+  background: var(--camp-row);
+  border: 1px solid transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.camp-offer:not([aria-disabled="true"]):hover, .camp-offer:focus-visible {
+  border-color: var(--camp-copper);
+}
+.camp-offer[aria-disabled="true"] { opacity: .63; cursor: default; }
+.camp-offer img, .camp-price img { image-rendering: pixelated; }
+.camp-offer strong, .camp-price { color: var(--camp-copper); white-space: nowrap; }
+.camp-price { display: flex; align-items: center; gap: 5px; }
+.camp-trade-footer p { margin: 0; color: var(--camp-paper); }
+#camp-status { color: #d7edb4; border-color: #70844c; }
+#camp-wallet { color: #efbd82; }
+@media (max-width: 580px) {
+  .camp-trade-ledger { grid-template-columns: 1fr; }
+}

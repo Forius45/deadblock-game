@@ -423,10 +423,10 @@ export function createAvatar() {
     for (const arm of arms) arm.geometry = bodies[safeIdx].arm;
   };
 
-  group.pose = (phase, seated, swing) => {
+  group.pose = (phase, seated, swing, walkWeight = 1) => {
     isSeated = Boolean(seated);
     for (let i = 0; i < 2; i++) {
-      const stride = Math.sin(phase) * (i ? 0.62 : -0.62);
+      const stride = Math.sin(phase) * (i ? 0.62 : -0.62) * walkWeight;
       legs[i].rotation.x = isSeated ? 1.4 : stride;
       shins[i].rotation.x = isSeated ? -1.32 : -Math.max(0, -stride) * 0.9;
       arms[i].rotation.x = isSeated ? 0.85 : -stride + (i ? swing * 0.9 : 0);

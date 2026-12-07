@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isCampSafe } from './camp.js';
 import { bashableBlock, findZombieRoute } from './zombie-navigation.js';
 import { PROCEDURAL_CITY_VERSION, CITY_GROUND } from './city.js';
 import { BLOCK, BLOCK_INFO } from './constants.js';
@@ -192,6 +193,7 @@ export class ZombieManager {
   }
 
   spawnZombie(x, z, variant = 'walker', nearGround = null) {
+    if (isCampSafe({ x, y: nearGround ?? 7, z }, this.world.generatorVersion, 0.6)) return null;
     // Support legacy boolean param too
     if (variant === true) variant = 'runner';
     if (variant === false) variant = 'walker';
@@ -536,6 +538,7 @@ export class ZombieManager {
   }
 
   update(dt, playerPos, isNight, dayNum, onPlayerHit, isCrouching = false, stealthSkillFactor = 1.0) {
+    const safePlayer = isCampSafe(playerPos, this.world.generatorVersion);
     // 1. Spawning logic (more zombies & runners at night)
     const maxZombies = isNight ? Math.min(22, 12 + dayNum * 2) : Math.min(11, 7 + dayNum);
     this.spawnTimer -= dt;
@@ -565,6 +568,10 @@ export class ZombieManager {
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
       const pos = z.group.position;
+      if (isCampSafe(pos, this.world.generatorVersion, 0.6)) {
+        this.removeZombie(z);
+        continue;
+      }
       const dx = playerPos.x - pos.x;
       const dz = playerPos.z - pos.z;
       const dy = playerPos.y - pos.y;
@@ -610,7 +617,7 @@ export class ZombieManager {
       z.sightTimer -= dt;
       if (z.sightTimer <= 0) {
         const facing = Math.sin(z.group.rotation.y) * dx + Math.cos(z.group.rotation.y) * dz;
-        const canNotice = dist < aggroDist && Math.abs(dy) < 11 && (dist < 6 || facing > -0.15 * dist || z.alertTimer > 0);
+        const canNotice = !safePlayer && dist < aggroDist && Math.abs(dy) < 11 && (dist < 6 || facing > -0.15 * dist || z.alertTimer > 0);
         z.seesPlayer = canNotice && this.hasClearSight(pos, playerPos, 1.6, isCrouching ? 0.94 : 1.35);
         if (z.seesPlayer) this.rememberTarget(z, playerPos, z.isRunner ? 9 : 7);
         z.sightTimer = 0.18 + Math.random() * 0.15;
@@ -761,7 +768,7 @@ export class ZombieManager {
       if (dist < 10) nearbyThreatCount++;
 
       // Melee attack on player
-      if (dist < (z.isBrute ? 1.75 : 1.55) && Math.abs(dy) < 1.9 && z.attackCooldown <= 0) {
+      if (!safePlayer && dist < (z.isBrute ? 1.75 : 1.55) && Math.abs(dy) < 1.9 && z.attackCooldown <= 0) {
         if (this.hasClearSight(pos, playerPos)) {
           z.attackCooldown = z.isBrute ? 1.35 : z.isRunner ? 0.85 : 1.15;
           z.attackMotion = 1;

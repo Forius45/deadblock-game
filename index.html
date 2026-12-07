@@ -21,6 +21,7 @@
       <div class="hud-badge" id="hud-coords">Координаты: X 8, Z 8</div>
       <div id="hud-village" class="hud-badge" hidden></div>
       <div id="party-status" class="hud-badge hidden"></div>
+      <div id="camp-status" class="hud-badge hidden">Лагерь «Маяк» · безопасная зона <span id="camp-wallet"></span></div>
       <div class="hud-badge" id="hud-kills">Зомби убито: 0</div>
       <div class="hud-badge" id="hud-flashlight">Фонарик [F]: ВЫКЛ · 100%</div>
       <div class="hud-badge" id="hud-fps">FPS: —</div>
@@ -331,7 +332,7 @@
       <div class="map-choice">
         <label for="world-map">Карта</label>
         <select id="world-map">
-          <option value="11">Береговой — город у реки</option>
+          <option value="12">Береговой — город у реки</option>
           <option value="8">Процедурный город</option>
         </select>
       </div>
@@ -517,6 +518,23 @@
   </div>
 
   <!-- GAME OVER SCREEN -->
+  <div id="menu-trade" class="screen hidden">
+    <section class="camp-trade" role="dialog" aria-modal="true" aria-labelledby="trade-title">
+      <header class="camp-trade-header">
+        <h2 id="trade-title"></h2>
+        <div class="camp-price"><img id="trade-cap-icon" width="32" height="32" alt=""><span id="trade-wallet"></span></div>
+      </header>
+      <div class="camp-trade-ledger">
+        <div><h3>Купить</h3><div id="trade-buy"></div></div>
+        <div><h3>Продать</h3><div id="trade-sell"></div></div>
+      </div>
+      <footer class="camp-trade-footer">
+        <p id="trade-feedback" role="status"></p>
+        <button id="btn-close-trade" type="button" class="btn small">Закрыть</button>
+      </footer>
+    </section>
+  </div>
+
   <div id="menu-gameover" class="screen hidden">
     <div class="panel menu-box gameover-box">
       <h2 class="gameover-title">ВЫ ПОГИБЛИ</h2>
