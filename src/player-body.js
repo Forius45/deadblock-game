@@ -4,6 +4,7 @@ import { boxModel } from './model-geometry.js';
 
 const radius = 0.29;
 const height = 1.78;
+const floorClearance = 0.001;
 
 // Return the highest solid surface intersecting the player's volume.
 export function obstacleTop(world, x, y, z) {
@@ -42,13 +43,36 @@ export function walkAxis(world, player, axis, delta, blockedByCar) {
       player.pos[axis] += stepDelta;
       continue;
     }
-    if (player.onGround && top - y <= 0.501 && obstacleTop(world, x, top + 0.001, z) === -Infinity) {
+    if (player.onGround && top - y <= 0.5 + floorClearance && obstacleTop(world, x, top + floorClearance, z) === -Infinity) {
       player.pos[axis] += stepDelta;
-      player.pos.y = top + 0.001;
+      player.pos.y = top + floorClearance;
     } else {
       return;
     }
   }
+}
+
+export function movePlayerVertical(world, player, dt, vehicleAt) {
+  const { pos, vel } = player;
+  const nextY = pos.y + vel.y * dt;
+  const descending = vel.y < 0;
+  // Detect the floor through the clearance left by the last landing, even at high refresh rates.
+  const checkY = descending ? nextY - floorClearance : nextY;
+  const floor = obstacleTop(world, pos.x, checkY, pos.z);
+  const car = vehicleAt(pos.x, checkY, pos.z);
+  if (floor === -Infinity && !car) {
+    pos.y = nextY;
+    player.onGround = false;
+    return 0;
+  }
+
+  const impact = descending ? -vel.y : 0;
+  if (descending) {
+    pos.y = Math.max(floor, car ? car.y + 1.74 : -Infinity) + floorClearance;
+    player.onGround = true;
+  }
+  vel.y = 0;
+  return impact;
 }
 
 export const FACE_PRESETS = [

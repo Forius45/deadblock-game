@@ -245,6 +245,9 @@ export class ZombieManager {
       knockdownTimer: 0,
       alertTimer: 0,
       lastTarget: new THREE.Vector3(),
+      searchTarget: new THREE.Vector3(),
+      searchStep: 0,
+      searchHeading: 0,
       sightTimer: 0,
       seesPlayer: false,
       route: [],
@@ -268,8 +271,33 @@ export class ZombieManager {
 
   rememberTarget(zombie, position, seconds) {
     if (zombie.alertTimer <= 0 || zombie.lastTarget.distanceToSquared(position) > 4) zombie.routeTimer = 0;
+    if (zombie.searchStep > 0) zombie.routeTimer = 0;
+    zombie.searchStep = 0;
     zombie.lastTarget.copy(position);
     zombie.alertTimer = Math.max(zombie.alertTimer, seconds);
+  }
+
+  lookAround(zombie) {
+    if (zombie.searchStep === 0) zombie.searchHeading = zombie.group.rotation.y;
+    const offsets = [-0.75, 0.8, 2.2, -2.35];
+    const center = zombie.lastTarget;
+    while (zombie.searchStep < offsets.length) {
+      const angle = zombie.searchHeading + offsets[zombie.searchStep++];
+      const radius = zombie.searchStep <= 2 ? 2.5 : 3.5;
+      const x = Math.floor(center.x + Math.sin(angle) * radius) + 0.5;
+      const z = Math.floor(center.z + Math.cos(angle) * radius) + 0.5;
+      const y = Math.floor(center.y + 0.05);
+      if (!this.world.hasChunkAt(x, z) || !this.world.isSolid(Math.floor(x), y - 1, Math.floor(z)) ||
+          this.collidesAt(x, y, z)) continue;
+      zombie.searchTarget.set(x, y, z);
+      zombie.blockedTime = 0;
+      zombie.routeTimer = 0;
+      zombie.route = [];
+      zombie.routeIndex = 0;
+      return;
+    }
+    zombie.alertTimer = 0;
+    zombie.searchStep = 0;
   }
 
   hasClearSight(from, to, fromHeight = 1.15, toHeight = 1.05) {
@@ -539,31 +567,32 @@ export class ZombieManager {
         if (z.seesPlayer) this.rememberTarget(z, playerPos, z.isRunner ? 9 : 7);
         z.sightTimer = 0.18 + Math.random() * 0.15;
       }
-      if (z.alertTimer > 0 && !z.seesPlayer && pos.distanceToSquared(z.lastTarget) < 0.72) {
-        z.alertTimer = 0;
-        z.route = [];
-        z.routeIndex = 0;
+      const investigation = z.searchStep ? z.searchTarget : z.lastTarget;
+      if (z.alertTimer > 0 && !z.seesPlayer && (pos.distanceToSquared(investigation) < 0.72 ||
+          (z.searchStep > 0 && z.blockedTime > 0.85))) {
+        this.lookAround(z);
       }
       const chasing = z.alertTimer > 0;
       let moveX = 0;
       let moveZ = 0;
 
       if (chasing) {
-        const detour = !z.seesPlayer || Math.abs(pos.y - z.lastTarget.y) > 0.8 || z.blockedTime > 0.20;
+        const destination = z.searchStep ? z.searchTarget : z.lastTarget;
+        const detour = !z.seesPlayer || Math.abs(pos.y - destination.y) > 0.8 || z.blockedTime > 0.20;
         z.routeTimer -= dt;
         if (detour && z.routeTimer <= 0 && pathBudget > 0 && z.onGround) {
-          z.route = findZombieRoute(this.world, pos, z.lastTarget);
+          z.route = findZombieRoute(this.world, pos, destination);
           z.routeIndex = 0;
           z.routeTimer = 0.65 + Math.random() * 0.45;
           pathBudget--;
         }
         while (z.routeIndex < z.route.length && pos.distanceToSquared(z.route[z.routeIndex]) < 0.12) z.routeIndex++;
-        const target = (detour && z.route[z.routeIndex]) || z.lastTarget;
+        const target = (detour && z.route[z.routeIndex]) || destination;
         const targetX = target.x - pos.x;
         const targetZ = target.z - pos.z;
         const targetDist = Math.hypot(targetX, targetZ);
-        const spd = z.speed * (isNight ? 1.12 : 1.0);
-        if (targetDist > (target === z.lastTarget ? 0.72 : 0.15)) {
+        const spd = z.speed * (isNight ? 1.12 : 1.0) * (z.searchStep ? 0.65 : 1);
+        if (targetDist > (target === destination ? 0.64 : 0.15)) {
           moveX = (targetX / targetDist) * spd;
           moveZ = (targetZ / targetDist) * spd;
           z.group.rotation.y = Math.atan2(targetX, targetZ);
@@ -656,8 +685,7 @@ export class ZombieManager {
       }
 
       // Limb walk animation
-      const horizSpd = Math.hypot(moveX, moveZ);
-      z.walkPhase += dt * (horizSpd * 3.1);
+      z.walkPhase += moved * 3.1;
       const swing = Math.sin(z.walkPhase) * 0.65;
       z.leftLeg.rotation.x = swing;
       z.rightLeg.rotation.x = -swing;

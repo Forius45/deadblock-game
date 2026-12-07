@@ -1178,6 +1178,8 @@ html, body {
 
 #menu-invite .radio-actions:last-child { margin-top: 12px; }
 
+#launcher-download[hidden] { display: none; }
+.save-transfer { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 #launcher-download { display: inline-block; margin-top: 14px; font-size: 13px; color: #f0c254; }
 #launcher-download:hover, #launcher-download:focus-visible { color: #ffe3a7; }
 

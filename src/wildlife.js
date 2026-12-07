@@ -6,6 +6,7 @@ import { sound } from './audio.js';
 
 const animalMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const meshCache = new Map();
+const ESCAPE_TURNS = [0, -0.55, 0.55, -1.1, 1.1, -1.65, 1.65, -2.2, 2.2, Math.PI];
 
 function blenderOrFallback(name, fallbackFn) {
   return urbanModels[name] ? geometryFromModel(urbanModels[name]) : fallbackFn();
@@ -140,6 +141,8 @@ export class WildlifeManager {
     this.particles = particles;
     this.vehicles = null;
     this.animals = [];
+    this.sightOrigin = new THREE.Vector3();
+    this.sightDirection = new THREE.Vector3();
     this.spawnTimer = 1.5;
   }
 
@@ -222,6 +225,12 @@ export class WildlifeManager {
       grazing: Math.random() < 0.4,
       fleeTimer: 0,
       chargeTimer: 0,
+      threat: new THREE.Vector3(),
+      threatKnown: false,
+      sightTimer: 0,
+      steerTimer: 0,
+      blockedTime: 0,
+      groundY,
       attackCooldown: 0,
       hitFlash: 0,
       walkPhase: Math.random() * Math.PI * 2,
@@ -231,18 +240,55 @@ export class WildlifeManager {
     return animal;
   }
 
-  alertNear(pos, radius = 26) {
-    for (const a of this.animals) {
-      const p = a.group.position;
-      const dx = p.x - pos.x;
-      const dz = p.z - pos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= radius && dist > 0.01) {
-        a.fleeTimer = Math.max(a.fleeTimer, 5.5);
-        a.grazing = false;
-        a.angle = Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.45;
+  frighten(animal, from, seconds) {
+    if (!animal.threatKnown || animal.threat.distanceToSquared(from) > 2.25) animal.steerTimer = 0;
+    animal.threat.copy(from);
+    animal.threatKnown = true;
+    animal.fleeTimer = Math.max(animal.fleeTimer, seconds);
+    animal.grazing = false;
+  }
+
+  alertNear(pos, radius = 26, ignore = null) {
+    for (const animal of this.animals) {
+      if (animal !== ignore && animal.group.position.distanceToSquared(pos) <= radius ** 2) {
+        this.frighten(animal, pos, 4.5);
       }
     }
+  }
+
+  sees(animal, target, targetHeight) {
+    const pos = animal.group.position;
+    const origin = this.sightOrigin.set(pos.x, pos.y + animal.height * 0.74, pos.z);
+    const dir = this.sightDirection.set(target.x, target.y + targetHeight, target.z).sub(origin);
+    const length = dir.length();
+    return length < 0.001 || !this.world.raycast(origin, dir.divideScalar(length), length, true);
+  }
+
+  canStandAt(animal, x, z) {
+    return this.world.hasChunkAt(x, z) && this.world.isSolid(Math.floor(x), animal.groundY - 1, Math.floor(z)) &&
+      !this.collidesAt(x, animal.groundY, z, animal.radius, animal.height);
+  }
+
+  escapeHeading(animal) {
+    const { x, z } = animal.group.position;
+    const away = Math.atan2(x - animal.threat.x, z - animal.threat.z);
+    let bestAngle = animal.angle;
+    let bestScore = -Infinity;
+    for (const turn of ESCAPE_TURNS) {
+      const heading = away + turn;
+      const dx = Math.sin(heading) * 0.45;
+      const dz = Math.cos(heading) * 0.45;
+      let clearance = 0;
+      for (let step = 1; step <= 7 && this.canStandAt(animal, x + dx * step, z + dz * step); step++) {
+        clearance++;
+      }
+      const score = clearance + 2.2 * Math.cos(turn) + 0.6 * Math.cos(heading - animal.angle);
+      if (score > bestScore) {
+        bestScore = score;
+        bestAngle = heading;
+      }
+    }
+    return bestAngle;
   }
 
   raycastHit(origin, dir, maxDist) {
@@ -270,7 +316,7 @@ export class WildlifeManager {
     return best;
   }
 
-  damageAnimal(animal, amount, hitPoint, knockDir, onKill) {
+  damageAnimal(animal, amount, hitPoint, knockDir, onKill, attacker = null) {
     animal.hp -= amount;
     animal.hitFlash = 0.18;
     animal.grazing = false;
@@ -278,10 +324,12 @@ export class WildlifeManager {
       animal.vel.x += knockDir.x * 3.5;
       animal.vel.z += knockDir.z * 3.5;
     }
-    if (animal.kind === 'boar' && animal.hp > 0 && Math.random() < 0.55) {
-      animal.chargeTimer = 4.5;
-    } else {
-      animal.fleeTimer = 7.0;
+    if (animal.hp > 0 && attacker) {
+      this.frighten(animal, attacker, 7);
+      if (animal.kind === 'boar' && animal.hp >= animal.maxHp * 0.35 && animal.group.position.distanceToSquared(attacker) <= 144) {
+        animal.chargeTimer = 4;
+        animal.sightTimer = 0;
+      }
     }
 
     this.particles?.burst(
@@ -300,7 +348,7 @@ export class WildlifeManager {
       return true;
     }
     sound.zombieHit();
-    this.alertNear(animal.group.position, 14);
+    this.alertNear(animal.group.position, 14, animal);
     return false;
   }
 
@@ -351,29 +399,41 @@ export class WildlifeManager {
         continue;
       }
 
-      // Startle if player approaches closely (sneaking lets you get much closer for hunting!)
-      const scareDist = drivingCar ? 13 : isCrouching ? 4.2 : 8.5;
-      if (dist < scareDist && a.chargeTimer <= 0) {
-        a.fleeTimer = Math.max(a.fleeTimer, 4.5);
-        a.grazing = false;
-        a.angle = Math.atan2(-dx, -dz);
+      const eyeHeight = isCrouching ? 0.95 : 1.35;
+      const scareDist = isCrouching ? 4.2 : 8.5;
+      const noisyCar = drivingCar && Math.abs(drivingCar.speed) > 1.8 && dist < 13 &&
+        Math.abs(playerPos.y - a.groundY) < 3;
+      a.sightTimer -= dt;
+      if (a.sightTimer <= 0) {
+        a.sightTimer = 0.19 + Math.random() * 0.13;
+        const canSee = (dist < scareDist || (a.chargeTimer > 0 && dist < 12)) &&
+          Math.abs(playerPos.y - a.groundY) < 2.2 && this.sees(a, playerPos, eyeHeight);
+        if (canSee || noisyCar) this.frighten(a, playerPos, 4.5);
+        if (a.chargeTimer > 0 && (!canSee || drivingCar)) a.chargeTimer = 0;
       }
 
       let speed = 0;
       if (a.chargeTimer > 0) {
         a.chargeTimer -= dt;
-        a.angle = Math.atan2(dx, dz);
+        a.angle = Math.atan2(a.threat.x - pos.x, a.threat.z - pos.z);
         speed = a.fleeSpeed;
-        if (dist < 1.5 && a.attackCooldown <= 0 && !drivingCar) {
+        if (dist < 1.5 && Math.abs(playerPos.y - a.groundY) < 0.95 &&
+            a.attackCooldown <= 0 && !drivingCar && this.sees(a, playerPos, eyeHeight)) {
           a.attackCooldown = 1.4;
           onBoarHit?.(8);
           a.chargeTimer = 0;
-          a.fleeTimer = 3.0;
+          this.frighten(a, playerPos, 3.5);
         }
       } else if (a.fleeTimer > 0) {
         a.fleeTimer -= dt;
+        a.steerTimer -= dt;
+        if (a.steerTimer <= 0) {
+          a.steerTimer = 0.34;
+          a.angle = this.escapeHeading(a);
+        }
         speed = a.fleeSpeed;
       } else {
+        a.threatKnown = false;
         a.stateTimer -= dt;
         if (a.stateTimer <= 0) {
           a.grazing = !a.grazing && Math.random() < 0.55;
@@ -389,29 +449,30 @@ export class WildlifeManager {
 
       const vx = Math.sin(a.angle) * speed + a.vel.x;
       const vz = Math.cos(a.angle) * speed + a.vel.z;
-      const nx = pos.x + vx * dt;
-      const nz = pos.z + vz * dt;
-
-      let blocked = false;
-      if (this.world.hasChunkAt(nx, pos.z) && this.world.isSolid(Math.floor(nx), Math.floor(pos.y - 0.2), Math.floor(pos.z)) &&
-          !this.collidesAt(nx, pos.y, pos.z, a.radius, a.height)) {
-        pos.x = nx;
+      const oldX = pos.x;
+      const oldZ = pos.z;
+      const nx = oldX + vx * dt;
+      const nz = oldZ + vz * dt;
+      if (this.canStandAt(a, nx, oldZ)) pos.x = nx;
+      if (this.canStandAt(a, pos.x, nz)) pos.z = nz;
+      const moved = Math.hypot(pos.x - oldX, pos.z - oldZ);
+      if (speed > 0 && moved < speed * dt * 0.35) {
+        a.blockedTime += dt;
+        if (a.blockedTime >= 0.16) {
+          a.blockedTime = 0;
+          a.steerTimer = 0;
+          a.chargeTimer = 0;
+          if (a.fleeTimer <= 0) a.angle += Math.PI * 0.55;
+        }
       } else {
-        blocked = true;
+        a.blockedTime = 0;
       }
-      if (this.world.hasChunkAt(pos.x, nz) && this.world.isSolid(Math.floor(pos.x), Math.floor(pos.y - 0.2), Math.floor(nz)) &&
-          !this.collidesAt(pos.x, pos.y, nz, a.radius, a.height)) {
-        pos.z = nz;
-      } else {
-        blocked = true;
-      }
-      if (blocked) a.angle += 1.2 + Math.random() * 1.1;
 
       a.group.rotation.y = a.angle;
 
       // Animate legs, grazing head dip, and rabbit hop!
-      if (speed > 0.1) {
-        a.walkPhase += dt * speed * (a.kind === 'rabbit' ? 2.8 : 2.1);
+      if (moved > dt * 0.1) {
+        a.walkPhase += moved * (a.kind === 'rabbit' ? 2.8 : 2.1);
         const swing = Math.sin(a.walkPhase) * (a.fleeTimer > 0 ? 0.72 : 0.45);
         a.legs[0].rotation.x = swing;
         a.legs[1].rotation.x = -swing;
@@ -419,13 +480,13 @@ export class WildlifeManager {
         a.legs[3].rotation.x = swing;
         a.head.rotation.x = a.fleeTimer > 0 ? -0.12 : 0;
         if (a.kind === 'rabbit') {
-          pos.y = CITY_GROUND + 1 + Math.abs(Math.sin(a.walkPhase)) * 0.28;
+          pos.y = a.groundY + Math.abs(Math.sin(a.walkPhase)) * 0.28;
         }
       } else {
         const legDecay = Math.exp(-dt * 8);
         for (const l of a.legs) l.rotation.x *= legDecay;
         a.head.rotation.x = a.grazing ? 0.55 + Math.sin(performance.now() * 0.005) * 0.1 : 0;
-        if (a.kind === 'rabbit') pos.y = CITY_GROUND + 1;
+        if (a.kind === 'rabbit') pos.y = a.groundY;
       }
     }
   }

@@ -10,7 +10,10 @@ import { ZomboidState } from '../src/zomboid.js';
 import { CITY_BASE, CITY_GENERATOR_VERSION, CITY_GROUND } from '../src/city.js';
 import { findZombieRoute } from '../src/zombie-navigation.js';
 import { FurnaceManager } from '../src/stations.js';
-import { loadSettings } from '../src/save.js';
+import { loadSettings, parseSaveGame } from '../src/save.js';
+import { movePlayerVertical } from '../src/player-body.js';
+import { WildlifeManager } from '../src/wildlife.js';
+import { RoomService } from '../src/room-service.js';
 
 test('crafting keeps ingredients if there is only space for part of the result', () => {
   const inventory = new Inventory();
@@ -254,6 +257,109 @@ function makeNavigationWorld() {
   }
   return { scene, world, set };
 }
+
+test('a grounded player stays at the same height while walking at 60 to 360 Hz', () => {
+  const { world } = makeNavigationWorld();
+  for (const rate of [60, 120, 144, 240, 360]) {
+    const dt = 1 / rate;
+    const player = { pos: new THREE.Vector3(3.5, 7.001, 8.5), vel: new THREE.Vector3(), onGround: true };
+    for (let frame = 0; frame < rate; frame++) {
+      player.pos.x += 5 * dt;
+      player.vel.y -= 22 * dt;
+      movePlayerVertical(world, player, dt, () => null);
+      assert.equal(player.onGround, true, `lost contact at ${rate} Hz`);
+      assert.equal(player.pos.y, 7.001);
+    }
+    player.vel.y = 8.3;
+    movePlayerVertical(world, player, dt, () => null);
+    assert.ok(player.pos.y > 7.001);
+    assert.equal(player.onGround, false);
+  }
+});
+
+test('zombies search the area around a sound without being told the hidden player position', () => {
+  const { scene, world, set } = makeNavigationWorld();
+  for (let z = 2; z < 14; z++) for (let y = 7; y <= 9; y++) set(10, y, z, BLOCK.BRICK);
+  const zombies = makeZombies(scene, world);
+  const z = zombies.spawnZombie(6.5, 7.5);
+  const hidden = new THREE.Vector3(12.5, 7, 7.5);
+  const noise = z.group.position.clone();
+  zombies.alertNear(noise);
+  zombies.update(0.05, hidden, false, 1);
+  assert.equal(z.seesPlayer, false);
+  assert.ok(z.searchStep > 0);
+  assert.ok(z.alertTimer > 0);
+  assert.deepEqual(z.lastTarget.toArray(), noise.toArray());
+  assert.ok(z.searchTarget.x < 10);
+});
+
+test('online zombies can hear a running player through a wall but lose a quiet hidden player', () => {
+  const { world, set } = makeNavigationWorld();
+  for (let z = 2; z < 14; z++) for (let y = 7; y <= 9; y++) set(8, y, z, BLOCK.BRICK);
+  const service = new RoomService();
+  const { code, token } = service.request('create', { name: 'Solo' });
+  const room = service.rooms.get(code);
+  room.world = world;
+  room.spawnAt = Infinity;
+
+  const z = { id: 1, x: 6.5, y: 7, z: 8.5, yaw: 0, route: [], planAt: 0 };
+  room.zombies.set(z.id, z);
+  const player = room.players.get(token);
+  Object.assign(player, { x: 10.5, y: 7, z: 8.5, alive: true, moving: true, crouch: true });
+  service.advance();
+  assert.equal(z.target, null);
+
+  player.crouch = false;
+  service.nextAdvance = 0;
+  service.advance();
+  assert.deepEqual(z.target, { x: 10.5, y: 7, z: 8.5 });
+
+  player.moving = false;
+  player.z = 10.5;
+  service.nextAdvance = 0;
+  service.advance();
+  assert.equal(z.target.z, 8.5);
+});
+
+test('a frightened deer skirts a wall instead of running straight into it', () => {
+  const { world, scene, set } = makeNavigationWorld();
+  for (let z = 4; z <= 9; z++) for (let y = 7; y <= 9; y++) set(8, y, z, BLOCK.BRICK);
+  const wildlife = new WildlifeManager(scene, world, null);
+  wildlife.spawnTimer = 100;
+  const deer = wildlife.spawnAnimal(7.5, 7.5, 'deer_stag');
+  const player = new THREE.Vector3(4.5, 7, 7.5);
+  wildlife.alertNear(player);
+  for (let frame = 0; frame < 25; frame++) wildlife.update(0.04, player, false, null);
+  assert.ok(Math.abs(deer.group.position.z - 7.5) > 2);
+  assert.ok(!wildlife.collidesAt(deer.group.position.x, 7, deer.group.position.z, deer.radius, deer.height));
+});
+
+test('a boar loses its charge at a wall and cannot hit through it or another floor', () => {
+  const { world, scene, set } = makeNavigationWorld();
+  const wildlife = new WildlifeManager(scene, world, null);
+  wildlife.spawnTimer = 100;
+  const boar = wildlife.spawnAnimal(7.6, 8.5, 'boar');
+  const hunter = new THREE.Vector3(9.02, 7, 8.5);
+  wildlife.damageAnimal(boar, 5, null, null, null, hunter);
+  assert.ok(boar.chargeTimer > 0);
+  for (let y = 7; y <= 9; y++) set(8, y, 8, BLOCK.BRICK);
+  let hits = 0;
+  wildlife.update(0.05, hunter, false, null, () => hits++);
+  assert.equal(hits, 0);
+  assert.equal(boar.chargeTimer, 0);
+
+  const otherFloor = new THREE.Vector3(7.6, 8.5, 8.5);
+  wildlife.damageAnimal(boar, 5, null, null, null, otherFloor);
+  wildlife.update(0.05, otherFloor, false, null, () => hits++);
+  assert.equal(hits, 0);
+});
+
+test('save transfer rejects non-game files and accepts old single-player saves', () => {
+  assert.equal(parseSaveGame('{"inventory":{}}'), null);
+  assert.equal(parseSaveGame('{"player":{"x":"8","z":8}}'), null);
+  const old = { player: { x: 8.5, z: 8.5 }, generatorVersion: 3 };
+  assert.deepEqual(parseSaveGame(JSON.stringify(old)), old);
+});
 
 test('zombies route around walls and prefer an open entrance over bashing a door', () => {
   const { world, set } = makeNavigationWorld();

@@ -9,7 +9,7 @@ export function bashableBlock(id) {
   return id === BLOCK.PLANKS || id === BLOCK.GLASS || (BLOCK_INFO[id]?.solid && Boolean(BLOCK_INFO[id].zombieHits));
 }
 
-function stepCost(world, from, x, y, z) {
+function stepCost(world, from, x, y, z, canBash) {
   const support = world.getBlock(x, y - 1, z);
   if (!BLOCK_INFO[support]?.solid || support === BLOCK.BARRICADE || BLOCK_INFO[support].isDoor) return Infinity;
   if (y > from.y && world.isSolid(from.x, from.y + 2, from.z)) return Infinity;
@@ -18,14 +18,14 @@ function stepCost(world, from, x, y, z) {
   for (let height = y; height <= top; height++) {
     const block = world.getBlock(x, height, z);
     if (!BLOCK_INFO[block]?.solid) continue;
-    if (!bashableBlock(block)) return Infinity;
+    if (!canBash || !bashableBlock(block)) return Infinity;
     if (BLOCK_INFO[block].doorHalf === 'top' && world.getBlock(x, height - 1, z) === BLOCK.DOOR_CLOSED) continue;
     cost += block === BLOCK.GLASS ? 3 : 8;
   }
   return cost;
 }
 
-export function findZombieRoute(world, position, destination) {
+export function findZombieRoute(world, position, destination, canBash = true) {
   const start = { x: Math.floor(position.x), y: Math.floor(position.y + 0.05), z: Math.floor(position.z) };
   const target = { x: Math.floor(destination.x), y: Math.floor(destination.y + 0.05), z: Math.floor(destination.z) };
   const distance = (x, y, z) => Math.abs(x - target.x) + Math.abs(z - target.z) + Math.abs(y - target.y) * 1.4;
@@ -58,7 +58,7 @@ export function findZombieRoute(world, position, destination) {
       if (Math.abs(x - start.x) > MAX_RANGE || Math.abs(z - start.z) > MAX_RANGE || !world.hasChunkAt(x, z)) continue;
       for (const height of HEIGHTS) {
         const y = current.y + height;
-        const cost = current.cost + stepCost(world, current, x, y, z);
+        const cost = current.cost + stepCost(world, current, x, y, z, canBash);
         const nextKey = key(x, y, z);
         if (cost >= (cheapest.get(nextKey) ?? Infinity)) continue;
         cheapest.set(nextKey, cost);

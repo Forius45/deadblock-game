@@ -39,11 +39,11 @@ function groundOpen(world, x, y, z) {
     !world.isSolid(bx, y, bz) && !world.isSolid(bx, y + 1, bz);
 }
 
-function clearSight(world, from, to) {
+function clearSight(world, from, to, targetHeight = 1.3) {
   const start = new THREE.Vector3(from.x, from.y + 1.3, from.z);
-  const direction = new THREE.Vector3(to.x, to.y + 1.3, to.z).sub(start);
+  const direction = new THREE.Vector3(to.x, to.y + targetHeight, to.z).sub(start);
   const distance = direction.length();
-  return !world.raycast(start, direction.normalize(), distance, true);
+  return distance < 0.001 || !world.raycast(start, direction.normalize(), distance, true);
 }
 
 function roomClock(room, now) {
@@ -70,6 +70,8 @@ function advanceRoom(room, now) {
       world.chunkData.delete(key);
     }
   }
+  const phase = roomClock(room, now).time;
+  const night = phase < .25 || phase > .75;
   for (const [id, z] of zombies) {
     const ranked = players.map(player => ({ player, distance: Math.hypot(z.x - player.x, z.z - player.z) }));
     ranked.sort((a, b) => a.distance - b.distance);
@@ -78,20 +80,39 @@ function advanceRoom(room, now) {
       zombies.delete(id);
       continue;
     }
-    const receiver = victim.player;
-    if (victim.distance <= 1.6 && Math.abs(z.y - receiver.y) < 1.25 && clearSight(world, z, receiver)) {
+    const nearby = ranked.find(({ player, distance }) => {
+      const awareness = (night ? 28 : 20) * (player.crouch ? 0.5 : 1);
+      return distance < awareness && Math.abs(z.y - player.y) < 9 &&
+        clearSight(world, z, player, player.crouch ? 1 : 1.3);
+    });
+    const receiver = nearby?.player;
+    if (receiver && nearby.distance <= 1.6 && Math.abs(z.y - receiver.y) < 1.25) {
       if (now > z.nextAttack && now >= receiver.protectedUntil && now >= receiver.nextHit) {
         receiver.damage += 13;
         receiver.nextHit = now + 1400;
         z.nextAttack = now + 1450;
       }
+    }
+
+    const heard = ranked.find(({ player, distance }) =>
+      player.moving && !player.crouch && Math.abs(z.y - player.y) < 4 && distance < (player.driving ? 13 : 6));
+    const sensed = receiver || heard?.player;
+    if (sensed) {
+      if (!z.target) z.planAt = now;
+      z.target = { x: sensed.x, y: sensed.y, z: sensed.z };
+      z.memoryUntil = now + (receiver ? 6500 : 4000);
+    }
+    if (!z.target || now > z.memoryUntil) {
+      z.target = null;
+      z.route.length = 0;
       continue;
     }
-    if (now > z.planAt) {
-      z.route = findZombieRoute(world, z, receiver);
+    if (receiver && nearby.distance <= 1.4 && Math.abs(z.y - receiver.y) < 1.25) continue;
+    if (now >= z.planAt) {
+      z.route = findZombieRoute(world, z, z.target, false);
       z.planAt = now + 900;
     }
-    const waypoint = z.route[0] || receiver;
+    const waypoint = z.route[0] || z.target;
     const dx = waypoint.x - z.x, dz = waypoint.z - z.z;
     const distance = Math.hypot(dx, dz);
     if (distance < .25 && z.route.length) {
@@ -99,8 +120,7 @@ function advanceRoom(room, now) {
       continue;
     }
     if (distance < .01) continue;
-    const phase = roomClock(room, now).time;
-    const amount = Math.min(phase < .25 || phase > .75 ? .25 : .19, distance);
+    const amount = Math.min(night ? .25 : .19, distance);
     const x = z.x + dx * amount / distance, nextZ = z.z + dz * amount / distance;
     const y = [z.y, z.y + 1, z.y - 1].find(height => groundOpen(world, x, height, nextZ));
     const crowded = [...zombies.values()].some(other => other !== z && other.y === y &&

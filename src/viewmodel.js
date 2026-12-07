@@ -524,8 +524,8 @@ export class ViewModel3D {
     const swingSin = Math.sin(swingT * Math.PI);
 
     this.root.position.set(
-      adsOffsetX + bobX * 0.025 * bobScale - swingSin * 0.16,
-      adsOffsetY - bobY * 0.022 * bobScale - this.equipT * 0.28 - reloadT * 0.24 - swingSin * 0.07,
+      adsOffsetX + bobX * 0.014 * bobScale - swingSin * 0.16,
+      adsOffsetY - bobY * 0.012 * bobScale - this.equipT * 0.28 - reloadT * 0.24 - swingSin * 0.07,
       adsOffsetZ + recoilT * (item?.id === 'shotgun' ? 0.11 : 0.055) - swingSin * 0.10
     );
 

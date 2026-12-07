@@ -19,6 +19,7 @@ import { VehicleFleet } from './vehicles.js';
 import {
   FACE_PRESETS,
   createAvatar,
+  movePlayerVertical,
   obstacleTop,
   renderFacePortrait,
   walkAxis,
@@ -45,6 +46,7 @@ import {
   hasSaveGame,
   loadGameData,
   loadSettings,
+  parseSaveGame,
   saveGameData,
   saveSettings,
 } from './save.js';
@@ -154,6 +156,8 @@ const el = {
   skillsList: document.getElementById('skills-list'),
 
   btnContinue: document.getElementById('btn-continue'),
+  btnExportSave: document.getElementById('btn-export-save'),
+  saveFileInput: document.getElementById('save-file-input'),
   btnNewGame: document.getElementById('btn-new-game'),
   btnMainSettings: document.getElementById('btn-main-settings'),
   btnExit: document.getElementById('btn-exit'),
@@ -390,6 +394,7 @@ const playerDefaults = {
   flashlightOn: false,
   stepDist: 0,
   bobPhase: 0,
+  bobWeight: 0,
   attackCooldown: 0,
   swingT: 0,
   recoilT: 0,
@@ -1064,7 +1069,9 @@ function setAppState(nextState) {
     avatar.visible = false;
     el.hud.classList.add('hidden');
     el.menuMain.classList.remove('hidden');
-    el.btnContinue.classList.toggle('hidden', !hasSaveGame());
+    const saved = hasSaveGame();
+    el.btnContinue.classList.toggle('hidden', !saved);
+    el.btnExportSave.classList.toggle('hidden', !saved);
     exitPointerLockSafe();
   } else if (nextState === 'multiplayer') {
     el.hud.classList.add('hidden');
@@ -1973,7 +1980,7 @@ function fireGun(item) {
       hitAny = true;
       tracerEnd = aHit.point;
       const dmg = Math.round(item.damage * (1 + aimSkill * 0.08));
-      wildlifeMgr.damageAnimal(aHit.animal, dmg, aHit.point, dir, onAnimalKilled);
+      wildlifeMgr.damageAnimal(aHit.animal, dmg, aHit.point, dir, onAnimalKilled, player.pos);
     } else if (zHit) {
       hitAny = true;
       tracerEnd = zHit.point;
@@ -2047,7 +2054,7 @@ function tryMeleeAttack(item, target) {
     player.swingT = 1.0;
     player.stamina = Math.max(0, player.stamina - 4);
     sound.swing();
-    wildlifeMgr.damageAnimal(aHit.animal, dmg, aHit.point, dir, onAnimalKilled);
+    wildlifeMgr.damageAnimal(aHit.animal, dmg, aHit.point, dir, onAnimalKilled, player.pos);
     player.hitmarkerTimer = 0.15;
     return true;
   }
@@ -3070,62 +3077,50 @@ function tick(now) {
     vz = (-cosY * nf - sinY * ns) * moveSpeed;
   }
 
+  const beforeWalkX = player.pos.x;
+  const beforeWalkZ = player.pos.z;
   if (!driving) {
-    // Gravity & Jump
     player.vel.y -= 22 * dt;
-    if (inControl && keys['Space'] && player.onGround && player.stamina >= 6) {
+    if (inControl && keys.Space && player.onGround && player.stamina >= 6) {
       player.vel.y = 8.3;
       player.onGround = false;
       player.stamina = Math.max(0, player.stamina - 6);
       sound.jump();
     }
 
-    const blockedByCar = (x,y,z) => fleet.touches(x,y,z);
-    walkAxis(world,player,'x',vx*dt,blockedByCar);
-    walkAxis(world,player,'z',vz*dt,blockedByCar);
-    // Move Y (with Project Zomboid Fall Damage & Leg Fracture!)
-    const nextY = player.pos.y + player.vel.y * dt;
-    if (!playerCollides(player.pos.x, nextY, player.pos.z)) {
-      player.pos.y = nextY;
-      player.onGround = false;
-    } else {
-      if (player.vel.y < -14.2) {
-        const fallDmg = Math.round(Math.abs(player.vel.y + 12) * 3.5);
-        handlePlayerDamage(fallDmg, 'Вы разбились при падении.');
-        if (player.hp <= 0) return;
-        if (player.vel.y < -15.5) {
-          pz.inflictLegFracture(showToast);
-          if (appState === 'inventory' && activeInvTab === 'health') renderHealthPanel();
-        }
+    const vehicleAt = (x, y, z) => fleet.touches(x, y, z);
+    walkAxis(world, player, 'x', vx * dt, vehicleAt);
+    walkAxis(world, player, 'z', vz * dt, vehicleAt);
+    const impact = movePlayerVertical(world, player, dt, vehicleAt);
+    if (impact > 14.2) {
+      handlePlayerDamage(Math.round((impact - 12) * 3.5), 'Вы разбились при падении.');
+      if (player.hp <= 0) return;
+      if (impact > 15.5) {
+        pz.inflictLegFracture(showToast);
+        if (appState === 'inventory' && activeInvTab === 'health') renderHealthPanel();
       }
-      if (player.vel.y < 0) {
-        const floor = obstacleTop(world,player.pos.x,nextY,player.pos.z);
-        const car = fleet.touches(player.pos.x,nextY,player.pos.z);
-        const landing = Math.max(floor,car ? car.y+1.74 : -Infinity);
-        if (Number.isFinite(landing)) player.pos.y = landing + .001;
-        player.onGround = true;
-      }
-      player.vel.y = 0;
     }
   }
 
-  // Footsteps & head bob (crouching is silent & stealthy like Project Zomboid!)
-  if (moving && player.onGround) {
-    const stepInc = moveSpeed * dt;
-    player.stepDist += stepInc;
-    player.bobPhase += dt * (sprinting ? 13 : player.crouching ? 6 : 9);
-    if (!player.crouching && player.stepDist >= 2.1) {
-      player.stepDist = 0;
+  const walkDistance = player.onGround && !driving
+    ? Math.hypot(player.pos.x - beforeWalkX, player.pos.z - beforeWalkZ)
+    : 0;
+  const walking = walkDistance > 0;
+  const stride = Math.min(1, walkDistance / (moveSpeed * dt));
+  player.bobWeight = THREE.MathUtils.damp(player.bobWeight, stride, 14, dt);
+  player.bobPhase = (player.bobPhase + walkDistance * 1.8) % (4 * Math.PI);
+  if (!player.crouching) {
+    player.stepDist += walkDistance;
+    if (player.stepDist >= 2.1) {
+      player.stepDist -= 2.1;
       sound.step();
       zombieMgr.alertNear(player.pos, (sprinting ? 12 : 5) * (1 - pz.getSkillLevel('sneaking') * 0.08));
+      wildlifeMgr.alertNear(player.pos, sprinting ? 13 : 5);
     }
-  } else {
-    player.bobPhase = 0;
   }
 
-  // Camera position + stealth crouch eye height + subtle shake
   const eyeHeight = player.crouching ? 1.24 : 1.62;
-  const bobOffsetY = moving && player.onGround ? Math.sin(player.bobPhase) * (player.crouching ? 0.025 : 0.055) : 0;
+  const bobOffsetY = Math.sin(player.bobPhase) * player.bobWeight * (player.crouching ? 0.015 : 0.032);
   let shakeX = 0;
   let shakeY = 0;
   if (player.screenShake > 0) {
@@ -3148,7 +3143,7 @@ function tick(now) {
     avatar.rotation.y=driving.yaw;
     avatar.scale.y=.90;
   }
-  avatar.pose(moving && player.onGround ? player.bobPhase : 0, Boolean(driving), player.swingT);
+  avatar.pose(walking ? player.bobPhase : 0, Boolean(driving), player.swingT);
   // 3. Survival Stats Drain + Project Zomboid Health Conditions + Hazardous Weather Damage!
   const drainMult = sprinting ? 1.55 : 1.0;
   const metabMult = 1 - (pz.getProfession().metabolismBonus || 0);
@@ -3611,8 +3606,8 @@ function tick(now) {
   }
   renderer.render(scene, renderCamera);
   if (!driving && !avatar.visible) viewModel.updateAndRender(renderer, dt, held, {
-    bobX: moving && player.onGround ? Math.cos(player.bobPhase * 0.5) : 0,
-    bobY: moving && player.onGround ? Math.abs(Math.sin(player.bobPhase)) : 0,
+    bobX: Math.sin(player.bobPhase * 0.5) * player.bobWeight,
+    bobY: (1 - Math.cos(player.bobPhase)) * 0.5 * player.bobWeight,
     swingT: player.swingT,
     recoilT: player.recoilT,
     reloadT: player.reloading ? Math.sin((1 - player.reloadTimer / player.reloadDuration) * Math.PI) : 0,
@@ -4148,6 +4143,39 @@ el.tabInv.addEventListener('click', () => setInvTab('inv'));
 el.tabHealth.addEventListener('click', () => setInvTab('health'));
 el.tabSkills.addEventListener('click', () => setInvTab('skills'));
 el.btnContinue.addEventListener('click', () => continueSavedGame());
+el.btnExportSave.addEventListener('click', () => {
+  const data = loadGameData();
+  if (!data) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'DeadBlock-save.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+document.querySelector('#btn-import-save').addEventListener('click', () => el.saveFileInput.click());
+el.saveFileInput.addEventListener('change', async () => {
+  const [file] = el.saveFileInput.files;
+  el.saveFileInput.value = '';
+  if (!file) return;
+  try {
+    const data = parseSaveGame(await file.text());
+    if (!data) {
+      showToast('Не удалось прочитать сохранение «Мёртвого Блока».');
+      return;
+    }
+    if (appState !== 'menu') return;
+    if (hasSaveGame() && !window.confirm('Заменить текущее сохранение импортированным?')) return;
+    if (!saveGameData(data)) {
+      showToast('Не удалось записать сохранение.');
+      return;
+    }
+    setAppState('menu');
+    showToast('Сохранение импортировано.');
+  } catch {
+    showToast('Не удалось открыть файл сохранения.');
+  }
+});
 el.btnMainSettings.addEventListener('click', () => {
   settingsReturnTo = 'menu';
   setAppState('settings');
@@ -4284,6 +4312,7 @@ el.btnRestart.addEventListener('click', async () => {
 el.btnGoMain.addEventListener('click', () => setAppState('menu'));
 
 // ---------------- BOOTSTRAP ----------------
+if (window.deadBlockDesktop) document.querySelector('#launcher-download').hidden = true;
 world.generate(42019, null, 8, 8);
 setAppState('menu');
 requestAnimationFrame(tick);

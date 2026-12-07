@@ -47,16 +47,22 @@ export function saveGameData(data) {
   }
 }
 
-export function loadGameData() {
+export function parseSaveGame(raw) {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
     const data = JSON.parse(raw);
     const player = data?.player;
     if (!player || typeof player !== 'object' || Array.isArray(player)) return null;
     if (!Number.isSafeInteger(Math.floor(player.x)) || !Number.isSafeInteger(Math.floor(player.z))) return null;
     if (typeof player.x !== 'number' || typeof player.z !== 'number') return null;
     return data;
+  } catch {
+    return null;
+  }
+}
+
+export function loadGameData() {
+  try {
+    return parseSaveGame(localStorage.getItem(SAVE_KEY));
   } catch {
     return null;
   }

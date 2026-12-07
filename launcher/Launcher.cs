@@ -12,8 +12,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Мёртвый Блок")]
 [assembly: AssemblyProduct("Мёртвый Блок")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
-[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
 
 namespace DeadBlockLauncher
 {
@@ -21,7 +21,7 @@ namespace DeadBlockLauncher
     {
         // Default baked-in update server URL (can be replaced by build script or launcher_url.txt)
         private const string DEFAULT_UPDATE_URL = "__DEFAULT_UPDATE_URL__";
-        private static readonly Version LauncherVersion = new Version(2, 0, 0);
+        private static readonly Version LauncherVersion = new Version(2, 1, 0);
         private static readonly Color Ink = Color.FromArgb(17, 24, 21);
         private static readonly Color PanelTone = Color.FromArgb(30, 41, 34);
         private static readonly Color Line = Color.FromArgb(71, 91, 77);
@@ -56,9 +56,13 @@ namespace DeadBlockLauncher
         private Button btnCheck;
         private Button btnConfig;
         private Button btnLauncher;
+        private Button btnBrowser;
+        private GameWindow gameWindow;
 
-        public LauncherForm() : this(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeadBlock"))
+        private static readonly string DefaultDataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeadBlock");
+
+        public LauncherForm() : this(DefaultDataDirectory)
         {
         }
 
@@ -234,6 +238,10 @@ namespace DeadBlockLauncher
             btnLauncher = MakeButton("Скачать новый лаунчер", 574, 447, 216, 30, Ink);
             btnLauncher.Click += delegate { OpenLauncherDownload(); };
             Controls.Add(btnLauncher);
+
+            btnBrowser = MakeButton("В браузере", 574, 447, 216, 30, Ink);
+            btnBrowser.Click += delegate { OpenBrowserGame(); };
+            Controls.Add(btnBrowser);
         }
 
         private Label AddLabel(string text, int x, int y, int width, int height, Color color, float size, FontStyle style)
@@ -276,8 +284,11 @@ namespace DeadBlockLauncher
             btnConfig.Enabled = !isBusy;
             btnUpdate.Enabled = !isBusy && !string.IsNullOrEmpty(remoteVersion);
             btnUpdate.Text = !hasGame ? "Скачать игру" : (localVersion != remoteVersion ? "Обновить игру" : "Переустановить игру");
-            btnLauncher.Visible = remoteLauncherVersion != null && remoteLauncherVersion > LauncherVersion && LauncherDownload() != null;
+            bool newLauncher = remoteLauncherVersion != null && remoteLauncherVersion > LauncherVersion && LauncherDownload() != null;
+            btnLauncher.Visible = newLauncher;
             btnLauncher.Enabled = !isBusy;
+            btnBrowser.Visible = !newLauncher;
+            btnBrowser.Enabled = !isBusy && hasGame;
         }
 
         private Uri LauncherDownload()
@@ -478,22 +489,34 @@ namespace DeadBlockLauncher
         {
             if (!File.Exists(localGamePath))
             {
-                MessageBox.Show("Сначала скачайте игру кнопкой «СКАЧАТЬ»!", "МЁРТВЫЙ БЛОК", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Сначала скачайте игру.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            if (gameWindow != null && !gameWindow.IsDisposed)
+            {
+                gameWindow.Activate();
+                return;
+            }
+            gameWindow = new GameWindow(localGamePath);
+            gameWindow.FormClosed += delegate
+            {
+                gameWindow = null;
+                Show();
+                Activate();
+            };
+            Hide();
+            gameWindow.Show();
+        }
+
+        private void OpenBrowserGame()
+        {
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = localGamePath,
-                    UseShellExecute = true
-                });
-                lblStatus.ForeColor = Good;
-                lblStatus.Text = "Игра открыта в браузере!";
+                Process.Start(new ProcessStartInfo { FileName = localGamePath, UseShellExecute = true });
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Не удалось открыть игру: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Не удалось открыть игру: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -558,10 +581,20 @@ namespace DeadBlockLauncher
         }
 
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
+            GameRuntime.RegisterAssemblies();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length > 0 && args[0] == "--game")
+            {
+                string directory = args.Length > 1 ? Path.GetFullPath(args[1]) : DefaultDataDirectory;
+                string path = Path.Combine(directory, "МёртвыйБлок.html");
+                string profile = args.Length > 2 ? Path.GetFullPath(args[2]) : directory;
+                if (File.Exists(path)) Application.Run(new GameWindow(path, profile));
+                else MessageBox.Show("Сначала скачайте игру в лаунчере.", "Мёртвый Блок");
+                return;
+            }
             Application.Run(new LauncherForm());
         }
     }
