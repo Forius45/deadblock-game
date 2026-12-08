@@ -92,7 +92,7 @@ const pavement = {
   solid: true, transparent: false, hardness: 1.6, stone: true, dropItem: 'stone', dropCount: 1,
 };
 const cityProp = {
-  solid: true, transparent: true, hardness: 1.4, metal: true, dropItem: 'metal', dropCount: 1,
+  solid: true, transparent: true, hardness: 1.4, stone: true, metal: true, dropItem: 'metal', dropCount: 1,
 };
 
 export const BLOCK_INFO = {
@@ -125,7 +125,7 @@ export const BLOCK_INFO = {
   [BLOCK.CROSSWALK_Z]: { ...pavement, name: 'Пешеходный переход', tile: { top: 26, all: 3 } },
   [BLOCK.LAMP_POST]: { ...cityProp, name: 'Опора фонаря', tile: { all: 27 }, customMesh: 'lamp_post' },
   [BLOCK.STREETLIGHT]: { ...cityProp, solid: false, name: 'Уличный фонарь', light: true, lightColor: 0xffd7a2, lightDist: 15, tile: { all: 27 }, customMesh: 'streetlight' },
-  [BLOCK.BENCH]: { ...cityProp, name: 'Скамейка', wood: true, metal: false, dropItem: 'planks', tile: { all: 11 }, customMesh: 'bench' },
+  [BLOCK.BENCH]: { ...cityProp, name: 'Скамейка', wood: true, stone: false, metal: false, dropItem: 'planks', tile: { all: 11 }, customMesh: 'bench' },
   [BLOCK.DUMPSTER]: { ...cityProp, name: 'Мусорный контейнер', tile: { all: 28 }, customMesh: 'dumpster' },
   [BLOCK.TRANSIT_STOP]: { ...cityProp, name: 'Остановочный павильон', solid: false, tile: { all: 27 }, customMesh: 'transit_stop' },
   [BLOCK.PLANTER]: { ...cityProp, name: 'Клумба', stone: true, metal: false, dropItem: 'stone', tile: { all: 10 }, customMesh: 'planter' },
@@ -136,8 +136,8 @@ export const BLOCK_INFO = {
   [BLOCK.CAR_HOOD_Z]: { ...cityProp, name: 'Капот машины', tile: { all: 19 }, customMesh: 'car_hood_z' },
   [BLOCK.CAR_CABIN_Z]: { ...cityProp, name: 'Салон машины', tile: { all: 19 }, customMesh: 'car_cabin_z' },
   [BLOCK.CAR_TRUNK_Z]: { ...cityProp, name: 'Багажник машины', tile: { all: 19 }, customMesh: 'car_trunk_z' },
-  [BLOCK.AWNING_X]: { ...cityProp, solid: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_x' },
-  [BLOCK.AWNING_Z]: { ...cityProp, solid: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_z' },
+  [BLOCK.AWNING_X]: { ...cityProp, solid: false, stone: false, metal: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_x' },
+  [BLOCK.AWNING_Z]: { ...cityProp, solid: false, stone: false, metal: false, name: 'Козырёк магазина', dropItem: 'cloth', tile: { all: 29 }, customMesh: 'awning_z' },
   [BLOCK.SHELF]: { ...cityProp, name: 'Стеллаж', isShelf: true, tile: { all: 27 }, customMesh: 'shelf' },
   [BLOCK.MOSSY_CONCRETE]: { name: 'Заросший бетон', solid: true, transparent: false, hardness: 1.9, stone: true, dropItem: 'stone', dropCount: 1, tile: { all: 32 } },
   [BLOCK.MOSSY_BRICK]: { name: 'Заросший кирпич', solid: true, transparent: false, hardness: 1.7, stone: true, dropItem: 'stone', dropCount: 1, tile: { all: 33 } },
@@ -264,7 +264,7 @@ export const WEATHER = {
 
 // Item catalog (with Project Zomboid weights & expanded tools!)
 export const ITEMS = {
-  bottle_cap: { id: 'bottle_cap', name: 'Бутылочная крышечка', type: 'material', stack: 250, weight: 0.001 },
+  bottle_cap: { id: 'bottle_cap', name: 'Бутылочная крышечка', type: 'material', stack: 250, weight: 0.001, desc: 'Валюта лагеря «Маяк» для торговли с Лидой и Семёном.' },
   axe: {
     id: 'axe',
     name: 'Пожарный топор',

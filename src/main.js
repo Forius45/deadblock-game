@@ -1109,6 +1109,16 @@ function exitVehicle() {
 }
 
 function repairVehicle(car) {
+  if (!car) return false;
+  if (car.remoteDriverId) {
+    showToast('Машиной управляет другой игрок.');
+    return false;
+  }
+  if (Math.abs(car.speed) > 0.65) {
+    showToast('Сначала остановите машину.');
+    return false;
+  }
+  if (car.condition >= 100) return false;
   const held = inventory.getSelectedItem();
   if (held?.vehicleRepair || (!held?.canRepair && inventory.countItem('repair_kit') > 0)) {
     const kitIdx = held?.vehicleRepair
@@ -1139,11 +1149,16 @@ function repairVehicle(car) {
   sound.craft();
   particles.burst(new THREE.Vector3(car.x, car.y + 1, car.z), 0xe6b84c, 10, 2.5);
   updateHotbarUI();
+  updateWeaponHUD();
   showToast(`Состояние машины после ремонта ${Math.round(car.condition)}%`);
   return true;
 }
 
 function refuelVehicle(car) {
+  if (car?.remoteDriverId) {
+    showToast('Машиной управляет другой игрок.');
+    return false;
+  }
   if (!car || Math.abs(car.speed) > 0.65) {
     showToast('Сначала остановите машину.');
     return false;
@@ -1452,10 +1467,14 @@ function renderCharCreate() {
 }
 
 function setAppState(nextState) {
-  if (nextState === 'menu' || nextState === 'gameover' || nextState === 'exit') sound.ambience(null);
+  if (nextState === 'menu' || nextState === 'multiplayer' || nextState === 'gameover' || nextState === 'exit') {
+    sound.ambience(null);
+  }
   if (appState === 'chest' && nextState !== 'chest' && openStorage?.compartment === 'trunk') {
     fleet.setPanel(openStorage.car, 'trunk', false);
   }
+  if (nextState !== 'chest') openStorage = null;
+  if (nextState !== 'furnace') openFurnaceKey = null;
   if (nextState !== 'vehicle') selectedVehicle = null;
   if (nextState !== 'trade') trader = null;
   appState = nextState;
@@ -1463,17 +1482,29 @@ function setAppState(nextState) {
   clearInput();
 
   if (nextState !== 'playing') sound.engine(null);
+  if (nextState === 'menu' || nextState === 'multiplayer') {
+    camera.fov = 75;
+    camera.updateProjectionMatrix();
+    player.aimT = 0;
+    selectionBox.visible = false;
+    fleet.beamGroup.visible = false;
+    avatar.visible = false;
+    atmosphere.setWeather('clear');
+    for (let i = 0; i < torchLights.length; i++) {
+      torchLights[i].intensity = 0;
+      furnaceFlames[i].visible = false;
+    }
+  }
   if (nextState === 'menu') {
     guestConnection?.abort();
     internetLobby?.abort();
     internetLobby = null;
     guestConnection = null;
-    if (party) party.close();
-    else embeddedHost?.close();
+    party?.close(true);
+    embeddedHost?.close();
     embeddedHost = null;
     party = null;
     partyStatus.classList.add('hidden');
-    avatar.visible = false;
     scene.background.setHex(0x79a8ff);
     scene.fog.color.copy(scene.background);
     scene.fog.density = 0.014;
@@ -1685,7 +1716,10 @@ function resetSession() {
 function startNewGame(profId = selectedProf, traitArr = Array.from(selectedTraits), room = null) {
   resetSession();
   setPlayerFace(el.faceSelect ? Number(el.faceSelect.value) : selectedFace);
-  pz.reset(profId, traitArr);
+  const validTraits = Array.isArray(traitArr) ? traitArr.filter((id) => TRAITS.some((t) => t.id === id)) : [];
+  const traitBudget = 4 + validTraits.reduce((sum, id) => sum + (TRAITS.find((t) => t.id === id)?.points || 0), 0);
+  pz.reset(profId, traitBudget >= 0 ? validTraits : []);
+  zombieMgr.carpentryLevel = pz.getSkillLevel('carpentry');
   const seed = room?.seed ?? Math.floor(Math.random() * 900000) + 10000;
   const version = room?.version ?? Number(document.querySelector('#world-map').value);
   world.generate(seed, room?.blocks, 8, 8, version);
@@ -1812,6 +1846,7 @@ function continueSavedGame() {
   dropMgr.restore(data.drops);
   if (data.pz) pz.deserialize(data.pz);
   else pz.reset('firefighter', []);
+  zombieMgr.carpentryLevel = pz.getSkillLevel('carpentry');
 
   const surfaceY = world.getSurfaceY(saved.x, saved.z);
   const savedY = Number.isFinite(saved.y) && saved.y > 0 && saved.y <= world.sizeY + 3 ? saved.y : surfaceY + 0.1;
@@ -1841,13 +1876,25 @@ function continueSavedGame() {
     if (/^-?\d+,\d+,-?\d+$/.test(key) && Number.isInteger(hits) && hits > 0) world.blockDamage.set(key, hits);
   }
 
-  worldStats.day = data.worldStats?.day ?? 1;
-  worldStats.timeOfDay = data.worldStats?.timeOfDay ?? 0.34;
-  worldStats.kills = data.worldStats?.kills ?? 0;
-  worldStats.blocksMined = data.worldStats?.blocksMined ?? 0;
-  worldStats.announcedNight = data.worldStats?.announcedNight ?? worldStats.timeOfDay > 0.72;
-  baseWaypoint = data.baseWaypoint || (world.generatorVersion >= REAL_CITY_VERSION ? { ...REAL_CITY_BASE } :
-    world.generatorVersion >= 2 ? { ...CITY_BASE } : { x: -8, z: -8 });
+  const rawStats = data.worldStats || {};
+  worldStats.day = Number.isInteger(rawStats.day) && rawStats.day >= 1 ? rawStats.day : 1;
+  worldStats.timeOfDay = Number.isFinite(rawStats.timeOfDay)
+    ? ((rawStats.timeOfDay % 1) + 1) % 1
+    : 0.34;
+  worldStats.kills = Number.isInteger(rawStats.kills) && rawStats.kills >= 0 ? rawStats.kills : 0;
+  worldStats.blocksMined = Number.isInteger(rawStats.blocksMined) && rawStats.blocksMined >= 0 ? rawStats.blocksMined : 0;
+  worldStats.announcedNight = Boolean(rawStats.announcedNight ?? worldStats.timeOfDay > 0.72);
+  const wp = data.baseWaypoint;
+  const defaultWp = world.generatorVersion >= CAMP_VERSION
+    ? CAMP
+    : world.generatorVersion >= REAL_CITY_VERSION
+      ? REAL_CITY_BASE
+      : world.generatorVersion >= 2
+        ? CITY_BASE
+        : { x: -8, z: -8 };
+  baseWaypoint = wp && Number.isFinite(wp.x) && Number.isFinite(wp.z)
+    ? { x: wp.x, z: wp.z }
+    : { x: defaultWp.x, z: defaultWp.z };
 
   // Respawn some nearby zombies across the infinite world
   for (let i = 0; i < 6; i++) {
@@ -2168,6 +2215,7 @@ function renderInventoryModal() {
 
 function gainSkillXp(skillId, amount) {
   pz.addSkillXp(skillId, amount, (def, lvl) => {
+    if (skillId === 'carpentry') zombieMgr.carpentryLevel = lvl;
     sound.craft();
     showToast(`⭐ Навык повышен: ${def.icon} ${def.name} (Ур. ${lvl})!`);
   });
@@ -2333,7 +2381,7 @@ function getCameraDir() {
 // ---------------- COMBAT & INTERACTIONS ----------------
 function startReload() {
   const item = inventory.getSelectedItem();
-  if (!item || item.type !== 'gun' || player.reloading) return;
+  if (!item || item.type !== 'gun' || player.reloading || fleet.driver) return;
   const slot = inventory.getSelectedSlot();
   const current = slot.ammo;
   if (current >= item.magSize) return;
@@ -2365,6 +2413,7 @@ function finishReload() {
   if (load > 0) {
     inventory.removeItem(item.ammoItem, load);
     slot.ammo = current + load;
+    sound.reloadComplete();
   }
   updateHotbarUI();
   updateWeaponHUD();
@@ -2475,7 +2524,7 @@ function fireGun(item) {
       const impact = origin.clone().addScaledVector(dir, blockHit.dist - 0.05);
       tracerEnd = impact;
       particles.burst(impact, 0xc8c0a8, 4, 2.4);
-      if (BLOCK_INFO[blockHit.blockId]?.isWindow) {
+      if (BLOCK_INFO[blockHit.blockId]?.isWindow && !isCampSafe(blockHit, world.generatorVersion)) {
         world.setBlock(blockHit.x, blockHit.y, blockHit.z, BLOCK.AIR);
         sound.blockBreak();
       }
@@ -2493,7 +2542,7 @@ function fireGun(item) {
   updateWeaponHUD();
   if (slot.ammo === 0 && inventory.countItem(item.ammoItem) > 0) {
     setTimeout(() => {
-      if (appState === 'playing' && inventory.getSelectedSlot() === slot) startReload();
+      if (appState === 'playing' && !fleet.driver && inventory.getSelectedSlot() === slot) startReload();
     }, 180);
   }
 }
@@ -2507,6 +2556,12 @@ function findMeleeTarget(origin, direction, range) {
   return zombieMgr.hasClearSight(origin, zombiePos, 0, hit.point.y - zombiePos.y) ? hit : null;
 }
 
+function findWildlifeMeleeTarget(origin, direction, range) {
+  const blockHit = world.raycast(origin, direction, range, true);
+  const maxDistance = blockHit ? Math.max(0, blockHit.dist - 0.001) : range;
+  return wildlifeMgr.raycastHit(origin, direction, maxDistance);
+}
+
 function tryMeleeAttack(item, target) {
   if (player.attackCooldown > 0 || isCampSafe(player.pos, world.generatorVersion)) return false;
   const range = item?.range || 2.3;
@@ -2516,43 +2571,45 @@ function tryMeleeAttack(item, target) {
   const origin = eye.clone();
   const dir = getCameraDir();
   const zHit = target ?? findMeleeTarget(origin, dir, range);
-  const npcHit = aimAtNpc(origin, dir, Math.min(zHit?.dist ?? range, range), true);
-  if (npcHit) {
+  const npcHit = aimAtNpc(origin, dir, range, true);
+  const aHit = findWildlifeMeleeTarget(origin, dir, range);
+  const closest = [
+    npcHit ? { kind: 'npc', dist: npcHit.dist, hit: npcHit } : null,
+    zHit ? { kind: 'zombie', dist: zHit.dist, hit: zHit } : null,
+    aHit ? { kind: 'animal', dist: aHit.dist, hit: aHit } : null,
+  ].filter(Boolean).sort((a, b) => a.dist - b.dist)[0];
+  if (!closest) return false;
+  if (closest.kind === 'npc') {
     player.attackCooldown = item?.cooldown || 0.42;
     player.swingT = 1;
     player.stamina = Math.max(0, player.stamina - 4);
     sound.swing();
-    damageBandit(npcHit, dmg);
+    damageBandit(closest.hit, dmg);
     gainSkillXp('melee', 7);
     return true;
   }
-  if (zHit) {
+  if (closest.kind === 'zombie') {
     player.attackCooldown = item?.cooldown || 0.42;
     player.swingT = 1.0;
     player.stamina = Math.max(0, player.stamina - 4);
     sound.swing();
     const hsMult = item?.headshotMult || 1.45;
-    const finalDmg = zHit.headshot ? Math.round(dmg * hsMult) : dmg;
+    const finalDmg = closest.hit.headshot ? Math.round(dmg * hsMult) : dmg;
     const kbVec = dir.clone().multiplyScalar(item?.knockback || 1.0);
-    zombieMgr.damageZombie(zHit.zombie, finalDmg, zHit.point, kbVec, onZombieKilled);
+    zombieMgr.damageZombie(closest.hit.zombie, finalDmg, closest.hit.point, kbVec, onZombieKilled);
     gainSkillXp('melee', 7);
-    zombieMgr.rememberTarget(zHit.zombie, player.pos, 9);
+    zombieMgr.rememberTarget(closest.hit.zombie, player.pos, 9);
     if (!item?.silent) zombieMgr.alertNear(player.pos, 14);
     player.hitmarkerTimer = 0.15;
     return true;
   }
-  const blockLimit = world.raycast(origin, dir, range, true);
-  const aHit = wildlifeMgr.raycastHit(origin, dir, blockLimit ? Math.max(0, blockLimit.dist - 0.001) : range);
-  if (aHit) {
-    player.attackCooldown = item?.cooldown || 0.42;
-    player.swingT = 1.0;
-    player.stamina = Math.max(0, player.stamina - 4);
-    sound.swing();
-    wildlifeMgr.damageAnimal(aHit.animal, dmg, aHit.point, dir, onAnimalKilled, player.pos);
-    player.hitmarkerTimer = 0.15;
-    return true;
-  }
-  return false;
+  player.attackCooldown = item?.cooldown || 0.42;
+  player.swingT = 1.0;
+  player.stamina = Math.max(0, player.stamina - 4);
+  sound.swing();
+  wildlifeMgr.damageAnimal(closest.hit.animal, dmg, closest.hit.point, dir, onAnimalKilled, player.pos);
+  player.hitmarkerTimer = 0.15;
+  return true;
 }
 
 function shoutPZ() {
@@ -2718,22 +2775,20 @@ function breakBlock(x, y, z, blockId) {
 }
 
 function updateDrops(dt, manual = false) {
-  let pickedUp = false;
-  dropMgr.update(dt, player.pos, inventory, (itemId, count, notify) => {
-    pickedUp = true;
+  let refreshed = false;
+  const { pickedUp, claimed } = dropMgr.update(dt, player.pos, inventory, (itemId, count, notify) => {
+    refreshed = true;
     if ((notify || manual) && ITEMS[itemId]) {
       showToast(`Подобрано: ${ITEMS[itemId].name} x${count}`);
     }
-  }, manual, !fleet.driver);
-  if (manual && !pickedUp) showToast('Рядом нет доступной добычи или рюкзак полон.');
-  if (pickedUp) {
     updateHotbarUI();
     updateWeaponHUD();
     if (appState === 'inventory') {
       if (activeInvTab === 'inv') renderInventoryModal();
       if (activeInvTab === 'health') renderHealthPanel();
     }
-  }
+  }, manual, !fleet.driver) || {};
+  if (manual && !pickedUp && !claimed && !refreshed) showToast('Рядом нет доступной добычи или рюкзак полон.');
 }
 
 function dropItem(index) {
@@ -2761,6 +2816,7 @@ function damageBandit(hit, damage) {
   else {
     const loot = citySimulation.hurt(hit.definition.id, damage, worldStats.day);
     if (loot) {
+      npcScene.hide(hit.definition.id);
       dropMgr.spawn(loot.itemId, loot.count, loot.x, loot.y, loot.z, { notify: true });
       showToast('Бандит побеждён. Подберите крышечки.');
     }
@@ -2802,6 +2858,10 @@ function handleRightClick() {
   // 1b. Hammer repairs damaged barricades/doors OR boards up GLASS windows with Planks + Nails!
   if (hit && item?.canRepair) {
     if (BLOCK_INFO[hit.blockId]?.isWindow) {
+      if (isCampSafe(hit, world.generatorVersion)) {
+        showToast('В лагере нельзя менять постройки.');
+        return;
+      }
       if (inventory.countItem('planks') >= 1 && inventory.countItem('nails') >= 2) {
         inventory.removeItem('planks', 1);
         inventory.removeItem('nails', 2);
@@ -2849,7 +2909,7 @@ function handleRightClick() {
     }
 
     world.toggleDoor(hit.x, hit.y, hit.z);
-    sound.doorToggle();
+    sound.doorToggle(willClose);
     return;
   }
 
@@ -2912,18 +2972,20 @@ function handleRightClick() {
       return;
     }
 
-    const occupied = (x,y,z) => blockOverlapsPlayer(x,y,z) || zombieMgr.occupiesBlock(x,y,z) ||
-      fleet.touches(x+.5,y,z+.5,.5,1);
-    if (fleet.touches(px+.5,py,pz+.5,.5,1)) return;
+    const occupied = (x, y, z) => blockOverlapsPlayer(x, y, z) || zombieMgr.occupiesBlock(x, y, z) ||
+      fleet.touches(x + 0.5, y, z + 0.5, 0.5, 1) || isCampSafe({ x, y, z }, world.generatorVersion);
+    if (fleet.touches(px + 0.5, py, pz + 0.5, 0.5, 1)) return;
     if (item.blockId === BLOCK.BED) {
       const dx = Math.abs(dir.x) > Math.abs(dir.z) ? Math.sign(dir.x) : 0;
       const dz = dx ? 0 : (Math.sign(dir.z) || -1);
-      if (!world.placeBed(px,py,pz,dx,dz,occupied)) {
+      if (!world.placeBed(px, py, pz, dx, dz, occupied)) {
         showToast('Для кровати нужны две свободные клетки подряд с опорой под обеими.');
         return;
       }
     } else if (item.id === 'door') {
-      if (blockOverlapsPlayer(px, py + 1, pz) || zombieMgr.occupiesBlock(px, py + 1, pz)) return;
+      if (blockOverlapsPlayer(px, py + 1, pz) || zombieMgr.occupiesBlock(px, py + 1, pz) ||
+          isCampSafe({ x: px, y: py + 1, z: pz }, world.generatorVersion) ||
+          fleet.touches(px + 0.5, py + 1, pz + 0.5, 0.5, 1)) return;
       if (!world.placeDoor(px, py, pz)) {
         showToast('Для двери нужно 2 свободных блока по высоте!');
         return;
@@ -2952,12 +3014,17 @@ function useConsumable(index) {
     }
     sound.flashlight();
     updateHotbarUI();
+    updateWeaponHUD();
     updateFlashlightHUD();
     showToast('Батарейка заменена. Заряд фонарика 100%.');
     return true;
   }
   if (item.vehicleRepair) {
     const car = fleet.driver || fleet.nearest(player.pos, 3.4);
+    if (car?.remoteDriverId) {
+      showToast('Машиной управляет другой игрок.');
+      return false;
+    }
     if (!car || Math.abs(car.speed) > 0.7 || car.condition >= 100) {
       showToast('Нужна припаркованная повреждённая машина.');
       return false;
@@ -2968,11 +3035,16 @@ function useConsumable(index) {
     sound.craft();
     particles.burst(new THREE.Vector3(car.x, car.y + 1.0, car.z), 0x8ef294, 14, 3.0);
     updateHotbarUI();
+    updateWeaponHUD();
     showToast(`🔧 Машина отремонтирована ремкомплектом: кузов ${Math.round(car.condition)}%`);
     return true;
   }
   if (item.fuel) {
     const car = fleet.driver || fleet.nearest(player.pos, 3.2);
+    if (car?.remoteDriverId) {
+      showToast('Машиной управляет другой игрок.');
+      return false;
+    }
     if (!car || Math.abs(car.speed) > .7 || car.fuel >= 100) {
       showToast('Нужна припаркованная машина с неполным баком.');
       return false;
@@ -2982,6 +3054,7 @@ function useConsumable(index) {
     fleet.remember(car, { fuelDelta: item.fuel });
     world.claimedParking.add(car.id);
     updateHotbarUI();
+    updateWeaponHUD();
     showToast('Бак заправлен до ' + Math.round(car.fuel) + '%.');
     return true;
   }
@@ -3082,6 +3155,7 @@ function handlePlayerDamage(amount, reason = 'Вас растерзали зом
     appState === 'furnace' ||
     appState === 'workbench' ||
     appState === 'paused' ||
+    (appState === 'invite' && Boolean(party)) ||
     (appState === 'settings' && settingsReturnTo === 'paused');
   if (!isLiveSession) return;
   player.hp = Math.max(0, player.hp - amount);
@@ -3174,6 +3248,17 @@ const _stationDir = new THREE.Vector3();
 let _lastHudDay = '';
 let _lastHudWeather = '';
 let _lastHudCoords = '';
+
+function footstepSurface() {
+  const { x, y, z } = player.pos;
+  if (fleet.touches(x, y - 0.12, z)) return 'metal';
+  const id = world.getBlock(Math.floor(x), Math.floor(y - 0.12), Math.floor(z));
+  const ground = BLOCK_INFO[id];
+  if (id === BLOCK.GRASS_DEAD) return 'grass';
+  if (ground?.wood) return 'wood';
+  if (ground?.metal) return 'metal';
+  return ground?.dirt ? 'dirt' : 'pavement';
+}
 
 function updateDayNight(dt) {
   if (drainFlashlight(player, dt)) showToast('Фонарик разрядился. Используйте батарейку из рюкзака.');
@@ -3437,7 +3522,7 @@ function roomPlayerState(moving) {
     yaw: car ? car.yaw : player.yaw,
     face: player.face,
     crouch: player.crouching,
-    moving,
+    moving: car ? Math.abs(car.speed) > 0.2 || Boolean(car.engineOn) : moving,
     driving: Boolean(car),
     vehicleId: car?.id || null,
     alive: player.hp > 0,
@@ -3525,6 +3610,15 @@ function tick(now) {
       updateVehicleWheelStatus(selectedVehicle);
     }
   }
+  if (appState === 'chest' && openStorage?.car) {
+    const car = openStorage.car;
+    const gone = !fleet.live.has(car.id);
+    const tooFar = Math.hypot(car.x - player.pos.x, car.z - player.pos.z) > 6.5;
+    if (gone || tooFar || car.remoteDriverId) {
+      if (car.remoteDriverId) showToast('Машиной управляет другой игрок.');
+      resumePlay();
+    }
+  }
   const driving = fleet.driver;
   const inControl = controlsActive && !driving;
   if (driving) {
@@ -3568,7 +3662,7 @@ function tick(now) {
       if (Math.abs(driving.speed) < 2.0 || zombie.hitFlash > 0 || fleet.touches(p.x, p.y, p.z, 0.34) !== driving) continue;
       const spd = Math.abs(driving.speed);
       const push = new THREE.Vector3(-Math.sin(driving.yaw), 0, -Math.cos(driving.yaw)).multiplyScalar(Math.sign(driving.speed) * Math.min(2.6, 1.1 + spd * 0.14));
-      if (!zombie.isBrute && spd >= 2.2) zombie.knockdownTimer = Math.max(zombie.knockdownTimer, 3.2);
+      if (!party && !zombie.roomId && !zombie.isBrute && spd >= 2.2) zombie.knockdownTimer = Math.max(zombie.knockdownTimer, 3.2);
       zombieMgr.damageZombie(zombie, Math.round(spd * 7.5), null, push, onZombieKilled);
       fleet.damage(driving, spd > 7 ? 2 : 1);
       driving.speed *= spd > 8 ? 0.84 : 0.72;
@@ -3606,10 +3700,21 @@ function tick(now) {
   const curBz = Math.floor(player.pos.z);
   const footB = world.getBlock(curBx, curBy, curBz);
   if (footB === BLOCK.DOOR_CLOSED || footB === BLOCK.DOOR_TOP_CLOSED) {
-    const wallAlongX =
-      (world.isSolid(curBx - 1, curBy, curBz) && !BLOCK_INFO[world.getBlock(curBx - 1, curBy, curBz)]?.isDoor) ||
-      (world.isSolid(curBx + 1, curBy, curBz) && !BLOCK_INFO[world.getBlock(curBx + 1, curBy, curBz)]?.isDoor);
-    if (wallAlongX) {
+    const baseY = footB === BLOCK.DOOR_TOP_CLOSED ? curBy - 1 : curBy;
+    let scoreX = 0;
+    let scoreZ = 0;
+    for (const by of [baseY, baseY + 1]) {
+      if (by < 0 || by >= world.sizeY) continue;
+      const xb1 = world.getBlock(curBx - 1, by, curBz);
+      const xb2 = world.getBlock(curBx + 1, by, curBz);
+      const zb1 = world.getBlock(curBx, by, curBz - 1);
+      const zb2 = world.getBlock(curBx, by, curBz + 1);
+      if (BLOCK_INFO[xb1]?.solid && !BLOCK_INFO[xb1]?.isDoor) scoreX++;
+      if (BLOCK_INFO[xb2]?.solid && !BLOCK_INFO[xb2]?.isDoor) scoreX++;
+      if (BLOCK_INFO[zb1]?.solid && !BLOCK_INFO[zb1]?.isDoor) scoreZ++;
+      if (BLOCK_INFO[zb2]?.solid && !BLOCK_INFO[zb2]?.isDoor) scoreZ++;
+    }
+    if (scoreX >= scoreZ) {
       player.pos.z += (player.pos.z - (curBz + 0.5) >= 0 ? 1 : -1) * 4.5 * dt;
     } else {
       player.pos.x += (player.pos.x - (curBx + 0.5) >= 0 ? 1 : -1) * 4.5 * dt;
@@ -3691,6 +3796,7 @@ function tick(now) {
     walkAxis(world, player, 'x', vx * dt, vehicleAt);
     walkAxis(world, player, 'z', vz * dt, vehicleAt);
     const impact = movePlayerVertical(world, player, dt, vehicleAt);
+    if (impact > 4) sound.land(footstepSurface(), impact);
     if (impact > 14.2) {
       handlePlayerDamage(Math.round((impact - 12) * 3.5), 'Вы разбились при падении.');
       if (player.hp <= 0) return;
@@ -3712,10 +3818,7 @@ function tick(now) {
     player.stepDist += walkDistance;
     if (player.stepDist >= 2.1) {
       player.stepDist -= 2.1;
-      const groundId = world.getBlock(Math.floor(player.pos.x), Math.floor(player.pos.y - 0.12), Math.floor(player.pos.z));
-      const ground = BLOCK_INFO[groundId];
-      const surface = groundId === BLOCK.GRASS_DEAD ? 'grass' : ground?.dirt ? 'dirt' : ground?.wood ? 'wood' : 'pavement';
-      sound.step(surface, sprinting);
+      sound.step(footstepSurface(), sprinting);
       zombieMgr.alertNear(player.pos, (sprinting ? 12 : 5) * (1 - pz.getSkillLevel('sneaking') * 0.08));
       wildlifeMgr.alertNear(player.pos, sprinting ? 13 : 5);
     }
@@ -3955,8 +4058,9 @@ function tick(now) {
   }
 
   if (!campSafe && inControl && mouseLeftDown && (!held || held.type !== 'gun')) {
-    const zHit = findMeleeTarget(origin, dir, held?.range || 2.3);
-    if (zHit || aimAtNpc(origin, dir, held?.range || 2.3, true)) {
+    const meleeRange = held?.range || 2.3;
+    const zHit = findMeleeTarget(origin, dir, meleeRange);
+    if (zHit || aimAtNpc(origin, dir, meleeRange, true) || findWildlifeMeleeTarget(origin, dir, meleeRange)) {
       resetMining();
       tryMeleeAttack(held, zHit);
     } else if (blockHit) {
@@ -4196,7 +4300,8 @@ function tick(now) {
       zombieMgr.zombies,
       baseWaypoint,
       fleet,
-      wildlifeMgr.animals
+      wildlifeMgr.animals,
+      pz.hasTrait('keen_hearing')
     );
     if (baseWaypoint) {
       const bDist = Math.round(Math.hypot(baseWaypoint.x - player.pos.x, baseWaypoint.z - player.pos.z));
@@ -4528,12 +4633,15 @@ async function connectOnline(create) {
     if (create) {
       host = new EmbeddedHost(multiplayerName());
       embeddedHost = host;
+      let lastPeerCount = 1;
       await openInternetRoom(host, turn, controller.signal, (count) => {
-        if (embeddedHost !== host) return;
+        if (embeddedHost !== host || count === lastPeerCount) return;
+        const joined = count > lastPeerCount;
+        lastPeerCount = count;
         inviteStatus.textContent = count > 1
           ? `Друг подключился! Игроков в комнате: ${count}/6`
           : 'Ожидаем подключения друзей по коду…';
-        if (count > 1) sound.pickup();
+        if (joined) sound.pickup();
       });
       if (controller.signal.aborted) return;
       netStatus.textContent = '';
@@ -4839,8 +4947,10 @@ el.btnPauseSettings.addEventListener('click', () => {
   setAppState('settings');
 });
 el.btnToMain.addEventListener('click', () => {
-  if (party || performSave(true)) setAppState('menu');
-  else showToast('Не удалось сохранить игру.');
+  if (party || performSave(true) ||
+      window.confirm('Не удалось сохранить игру. Выйти в главное меню без сохранения?')) {
+    setAppState('menu');
+  }
 });
 
 el.btnCloseInv.addEventListener('click', resumePlay);
@@ -4968,10 +5078,15 @@ el.btnRestart.addEventListener('click', async () => {
   try {
     const { code, token } = previous.info;
     const room = await previous.transport.request('respawn', { code, token }, AbortSignal.timeout(8000));
-    if (party !== previous) return;
+    if (party !== previous) {
+      previous.transport.request('leave', { code, token: room.token }, AbortSignal.timeout(1500))
+        .catch(() => {}).finally(() => previous.transport.close?.());
+      return;
+    }
     startRoom({ ...room, displayCode: previous.info.displayCode }, previous.transport);
   } catch (error) {
     if (party === previous) {
+      previous.close(true);
       setAppState('menu');
       showToast(error.message);
     }

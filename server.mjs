@@ -21,27 +21,35 @@ const MIME = {
 };
 
 const server = http.createServer(async (req, res) => {
-  const urlPath = (req.url || '/').split('?')[0];
-  if (urlPath.startsWith('/api/') && await handleMultiplayer(req, res, urlPath)) return;
-  let filePath = path.resolve(SERVE_DIR, `.${urlPath}`);
-  const relative = path.relative(SERVE_DIR, filePath);
-  const outside = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
-  if (outside || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
-    filePath = path.join(SERVE_DIR, 'index.html');
-  }
-  const ext = path.extname(filePath).toLowerCase();
-  const file = fs.createReadStream(filePath);
-  file.on('open', () => {
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-    file.pipe(res);
-  });
-  file.on('error', () => {
+  try {
+    const urlPath = (req.url || '/').split('?')[0];
+    if (urlPath.startsWith('/api/') && await handleMultiplayer(req, res, urlPath)) return;
+    let filePath = path.resolve(SERVE_DIR, `.${urlPath}`);
+    const relative = path.relative(SERVE_DIR, filePath);
+    const outside = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+    if (outside || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
+      filePath = path.join(SERVE_DIR, 'index.html');
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const file = fs.createReadStream(filePath);
+    res.on('close', () => file.destroy());
+    file.on('open', () => {
+      if (res.destroyed || res.writableEnded) { file.destroy(); return; }
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      file.pipe(res);
+    });
+    file.on('error', () => {
+      if (res.headersSent) res.destroy();
+      else res.writeHead(404).end('File not found');
+    });
+  } catch {
     if (res.headersSent) res.destroy();
-    else res.writeHead(404).end('File not found');
-  });
+    else res.writeHead(500).end('Internal server error');
+  }
 });
 
-const PORT = Number(process.env.DEADBLOCK_PORT || 4173);
+const envPort = Number(process.env.DEADBLOCK_PORT);
+const PORT = Number.isInteger(envPort) && envPort >= 1 && envPort <= 65535 ? envPort : 4173;
 const lan = process.argv.includes('--lan');
 const url = `http://127.0.0.1:${PORT}`;
 
@@ -54,9 +62,11 @@ server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     console.log(`Сервер игры уже запущен на ${url}. Открываю браузер...`);
     if (!process.env.NO_OPEN) {
-      exec(`start "" "${url}"`);
+      exec(`start "" "${url}"`, () => process.exit(0));
+    } else {
+      process.exit(0);
     }
-    process.exit(0);
+    return;
   }
   throw err;
 });

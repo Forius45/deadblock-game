@@ -91,5 +91,5 @@ export function paintCamp(originX, originZ, size, setLocal, ground, height) {
   set(23, floor, 11, BLOCK.CAMPFIRE);
   set(21, floor, 11, BLOCK.BENCH);
   set(25, floor, 11, BLOCK.BENCH);
-  set(25, floor, 17, BLOCK.WORKBENCH);
+  set(26, floor, 18, BLOCK.WORKBENCH);
 }

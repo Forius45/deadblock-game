@@ -35,6 +35,7 @@ export function findZombieRoute(world, position, destination, canBash = true, he
   const cheapest = new Map([[key(start.x, start.y, start.z), 0]]);
   let best = first;
   let bestDistance = first.priority;
+  if (first.priority === 0) return [];
 
   for (let visited = 0; pending.length && visited < MAX_VISITED; visited++) {
     let pick = 0;

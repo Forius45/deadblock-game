@@ -473,7 +473,7 @@ export class VehicleFleet {
         } else {
           this.updateLights(car);
         }
-      } else if (dist > LIVE_RANGE + 12) {
+      } else {
         const car = this.live.get(v.id);
         if (car && car !== this.driver) {
           this.scene.remove(car.mesh);
@@ -481,10 +481,16 @@ export class VehicleFleet {
         }
       }
     }
-    for (const car of this.live.values()) {
-      if (car !== this.driver && car.remoteDriverId && !seen.has(car.id)) {
-        car.remoteDriverId = null;
-        car.netTarget = null;
+    for (const [id, car] of this.live) {
+      if (car !== this.driver && !seen.has(id)) {
+        if (car.remoteDriverId) {
+          car.remoteDriverId = null;
+          car.netTarget = null;
+        }
+        if (playerPos && Math.hypot(car.x - playerPos.x, car.z - playerPos.z) > LIVE_RANGE) {
+          this.scene.remove(car.mesh);
+          this.live.delete(id);
+        }
       }
     }
     return revoked;
@@ -541,6 +547,20 @@ export class VehicleFleet {
   }
 
   serialize() {
+    if (this.driver) {
+      const { id, x, y, z, yaw, fuel, condition, headlights, panels } = this.driver;
+      this.moved.set(id, {
+        id,
+        x,
+        y,
+        z,
+        yaw,
+        fuel: Math.round(fuel * 10) / 10,
+        condition: Math.round(condition),
+        headlights: Boolean(headlights),
+        panels: (panels || 0) & ALL_PANELS,
+      });
+    }
     return { moved: [...this.moved.values()], driver: this.driver?.id || null };
   }
 
@@ -685,6 +705,8 @@ export class VehicleFleet {
     const car = this.driver;
     if (!car) return 0;
     const before = car.yaw;
+    const prevFuel = Math.round(car.fuel * 10);
+    const prevEngine = Boolean(car.engineOn);
     car.lastCrashImpact = 0;
 
     // Smooth steering wheel response (frame-rate independent for 60Hz–360Hz+ monitors)
@@ -757,7 +779,10 @@ export class VehicleFleet {
     }
 
     this.draw(car);
-    if (distance || car.lastCrashImpact) this.remember(car);
+    if (distance || car.lastCrashImpact || Math.round(car.fuel * 10) !== prevFuel ||
+        Boolean(car.engineOn) !== prevEngine) {
+      this.remember(car);
+    }
     return car.yaw - before;
   }
 

@@ -42,7 +42,7 @@ namespace DeadBlockLauncher
             string directory = Path.Combine(dataDirectory, "WebView2Sdk", LoaderVersion, arch);
             Directory.CreateDirectory(directory);
             string loader = Path.Combine(directory, "WebView2Loader.dll");
-            if (!File.Exists(loader))
+            Action extractLoader = () =>
             {
                 string temp = loader + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
@@ -58,11 +58,17 @@ namespace DeadBlockLauncher
                 }
                 finally
                 {
-                    if (File.Exists(temp)) File.Delete(temp);
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
                 }
-            }
+            };
+            if (!File.Exists(loader)) extractLoader();
             if (LoadLibrary(loader) == IntPtr.Zero)
-                throw new IOException("Не удалось загрузить WebView2Loader.dll.");
+            {
+                try { File.Delete(loader); } catch { }
+                extractLoader();
+                if (LoadLibrary(loader) == IntPtr.Zero)
+                    throw new IOException("Не удалось загрузить WebView2Loader.dll.");
+            }
         }
     }
 

@@ -160,6 +160,8 @@ export class SupplyRun {
         const safe = onRouteOrNearby(world, preferred, canWalk) || onRouteOrNearby(world, planned, canWalk);
         if (!safe) {
           npc.materialized = false;
+          arrived = false;
+          reachedSite = false;
           continue;
         }
         const travel = safe === preferred && npc.checkPlacement ? npc.travel : progress;

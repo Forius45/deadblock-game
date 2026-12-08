@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BLOCK, BLOCK_INFO } from './constants.js';
 import { CITY_GROUND } from './city.js';
+import { isCampSafe } from './camp.js';
 import { boxModel, geometryFromModel, urbanModels } from './model-geometry.js';
 import { sound } from './audio.js';
 
@@ -147,7 +148,10 @@ export class WildlifeManager {
   }
 
   clearAll() {
-    for (const a of this.animals) this.scene.remove(a.group);
+    for (const a of this.animals) {
+      this.scene.remove(a.group);
+      a.mat?.dispose?.();
+    }
     this.animals.length = 0;
     this.spawnTimer = 1.5;
   }
@@ -175,6 +179,7 @@ export class WildlifeManager {
     const bx = Math.floor(x);
     const bz = Math.floor(z);
     const groundY = CITY_GROUND + 1;
+    if (isCampSafe({ x, y: groundY, z }, this.world.generatorVersion, 1)) return null;
     if (!this.world.isSolid(bx, groundY - 1, bz)) return null;
     for (let y = groundY + 2; y < this.world.sizeY; y++) {
       const block = this.world.getBlock(bx, y, bz);
@@ -265,6 +270,7 @@ export class WildlifeManager {
   }
 
   canStandAt(animal, x, z) {
+    if (isCampSafe({ x, y: animal.groundY, z }, this.world.generatorVersion, 1)) return false;
     return this.world.hasChunkAt(x, z) && this.world.isSolid(Math.floor(x), animal.groundY - 1, Math.floor(z)) &&
       !this.collidesAt(x, animal.groundY, z, animal.radius, animal.height);
   }

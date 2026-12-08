@@ -30,15 +30,18 @@ function checksum(path) {
 function verifyBuild(version, launcherVersion) {
   const docs = readJson('./docs/version.json');
   const release = readJson('./release/version.json');
-  if (docs.version !== version || docs.launcherVersion !== launcherVersion ||
+  if (docs.version !== version ||
+      (launcherVersion && docs.launcherVersion !== launcherVersion) ||
       JSON.stringify(docs) !== JSON.stringify(release)) {
     throw new Error('Манифесты сборки не совпадают с release-info.json.');
   }
   for (const file of ['МёртвыйБлок.html', 'docs/game.html', 'docs/index.html', 'release/game.html', 'release/index.html']) {
     if (checksum(file) !== docs.gameSha256) throw new Error(`Повреждён файл ${file}.`);
   }
-  for (const file of ['Лаунчер_МёртвыйБлок.exe', 'docs/launcher.exe', 'release/launcher.exe']) {
-    if (checksum(file) !== docs.launcherSha256) throw new Error(`Повреждён файл ${file}.`);
+  if (launcherVersion) {
+    for (const file of ['Лаунчер_МёртвыйБлок.exe', 'docs/launcher.exe', 'release/launcher.exe']) {
+      if (checksum(file) !== docs.launcherSha256) throw new Error(`Повреждён файл ${file}.`);
+    }
   }
 }
 
@@ -68,7 +71,15 @@ function publish() {
     verifyBuild(version, launcherVersion);
   } else {
     run('git', 'merge-base', '--is-ancestor', 'origin/main', 'HEAD');
-    run(process.execPath, process.env.npm_execpath, 'run', 'build:file');
+    if (process.env.npm_execpath && /\.(c?js|mjs)$/i.test(process.env.npm_execpath)) {
+      run(process.execPath, process.env.npm_execpath, 'run', 'build:file');
+    } else {
+      execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build:file'], {
+        cwd,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+      });
+    }
     verifyBuild(version, launcherVersion);
     run('git', 'add', '-A', '--', ...releasePaths);
     run('git', '-c', 'core.safecrlf=false', 'diff', '--cached', '--check', '--', ...releasePaths);

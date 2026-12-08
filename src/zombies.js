@@ -86,6 +86,7 @@ export class ZombieManager {
     this.particles = particles;
     this.zombies = [];
     this.spawnTimer = 2.0;
+    this.carpentryLevel = 0;
 
     this.walkerTex = createZombieTextures('walker');
     this.runnerTex = createZombieTextures('runner');
@@ -192,7 +193,7 @@ export class ZombieManager {
     };
   }
 
-  spawnZombie(x, z, variant = 'walker', nearGround = null) {
+  spawnZombie(x, z, variant = 'walker', nearGround = null, authoritative = false) {
     if (isCampSafe({ x, y: nearGround ?? 7, z }, this.world.generatorVersion, 0.6)) return null;
     // Support legacy boolean param too
     if (variant === true) variant = 'runner';
@@ -201,16 +202,28 @@ export class ZombieManager {
     const isBrute = variant === 'brute';
 
     if (!this.world.hasChunkAt(x, z)) return null;
+    const maxH = this.world.sizeY - 2;
+    const bx = Math.floor(x);
+    const bz = Math.floor(z);
+    const isWaterAt = (h) =>
+      this.world.getBlock(bx, h, bz) === BLOCK.WATER ||
+      this.world.getBlock(bx, h + 1, bz) === BLOCK.WATER;
     let y = this.world.getSurfaceY(x, z);
-    if (nearGround !== null) {
-      const preferred = Math.max(1, Math.min(23, Math.floor(nearGround)));
-      const ground = [0, -1, 1, -2, 2, -3, 3].map((offset) => preferred + offset)
-        .find((height) => height > 0 && this.world.isSolid(Math.floor(x), height - 1, Math.floor(z)) &&
-          !this.collidesAt(x, height, z));
-      if (ground === undefined) return null;
-      y = ground;
+    if (authoritative) {
+      if (Number.isFinite(nearGround)) y = nearGround;
+    } else {
+      if (nearGround !== null) {
+        const preferred = Math.max(1, Math.min(maxH, Math.floor(nearGround)));
+        const ground = [0, -1, 1, -2, 2, -3, 3].map((offset) => preferred + offset)
+          .find((height) => height > 0 && height <= maxH &&
+            this.world.isSolid(bx, height - 1, bz) &&
+            !isWaterAt(height) &&
+            !this.collidesAt(x, height, z));
+        if (ground === undefined) return null;
+        y = ground;
+      }
+      if (y > maxH || isWaterAt(Math.floor(y)) || this.collidesAt(x, y, z)) return null;
     }
-    if (y >= 24 || this.collidesAt(x, y, z)) return null;
 
     const group = new THREE.Group();
     const mats = this.makeMaterials(variant);
@@ -361,6 +374,7 @@ export class ZombieManager {
     const nz = fwdZ / fLen;
 
     for (const z of this.zombies) {
+      if (z.roomId) continue;
       const p = z.group.position;
       const dx = p.x - playerPos.x;
       const dz = p.z - playerPos.z;
@@ -517,13 +531,13 @@ export class ZombieManager {
     this.spawnTimer = 2;
   }
 
-  collidesAt(x, y, z) {
+  collidesAt(x, y, z, footOffset = 0.05) {
     const car = this.vehicles?.touches(x,y,z,.34,1.72);
     if (car) return { car, top: car.y+1.74 };
     const hw = 0.34;
     const minX = Math.floor(x - hw);
     const maxX = Math.floor(x + hw);
-    const minY = Math.floor(y + 0.05);
+    const minY = Math.floor(y + footOffset);
     const maxY = Math.floor(y + 1.72);
     const minZ = Math.floor(z - hw);
     const maxZ = Math.floor(z + hw);
@@ -531,6 +545,28 @@ export class ZombieManager {
       for (let by = minY; by <= maxY; by++) {
         for (let bz = minZ; bz <= maxZ; bz++) {
           if (this.world.isSolid(bx, by, bz)) return { bx, by, bz };
+        }
+      }
+    }
+    return null;
+  }
+
+  findBashableBlock(x, y, z, includeStep = false) {
+    const hw = 0.34;
+    const minX = Math.floor(x - hw);
+    const maxX = Math.floor(x + hw);
+    const minY = Math.floor(y + 0.05);
+    const maxY = Math.floor(y + (includeStep ? 2.77 : 1.72));
+    const minZ = Math.floor(z - hw);
+    const maxZ = Math.floor(z + hw);
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let by = minY; by <= maxY; by++) {
+        for (let bz = minZ; bz <= maxZ; bz++) {
+          if (!this.world.isSolid(bx, by, bz)) continue;
+          const b = this.world.getBlock(bx, by, bz);
+          if (bashableBlock(b) && !isCampSafe({ x: bx, y: by, z: bz }, this.world.generatorVersion)) {
+            return { bx, by, bz };
+          }
         }
       }
     }
@@ -600,74 +636,71 @@ export class ZombieManager {
       }
 
       // Knocked down on ground (Project Zomboid knockdown state!)
-      if (z.knockdownTimer > 0) {
+      const knocked = z.knockdownTimer > 0;
+      if (knocked) {
         z.knockdownTimer -= dt;
         z.group.rotation.x = -Math.PI * 0.48;
-        const kdDrag = Math.exp(-dt * 7);
-        z.vel.x *= kdDrag;
-        z.vel.z *= kdDrag;
-        if (z.hpBarGroup.visible) {
-          z.hpBarGroup.rotation.y = Math.atan2(dx, dz) - z.group.rotation.y;
-        }
-        continue;
       } else if (z.group.rotation.x !== 0) {
         z.group.rotation.x = 0;
       }
 
-      z.sightTimer -= dt;
-      if (z.sightTimer <= 0) {
-        const facing = Math.sin(z.group.rotation.y) * dx + Math.cos(z.group.rotation.y) * dz;
-        const canNotice = !safePlayer && dist < aggroDist && Math.abs(dy) < 11 && (dist < 6 || facing > -0.15 * dist || z.alertTimer > 0);
-        z.seesPlayer = canNotice && this.hasClearSight(pos, playerPos, 1.6, isCrouching ? 0.94 : 1.35);
-        if (z.seesPlayer) this.rememberTarget(z, playerPos, z.isRunner ? 9 : 7);
-        z.sightTimer = 0.18 + Math.random() * 0.15;
-      }
-      const investigation = z.searchStep ? z.searchTarget : z.lastTarget;
-      if (z.alertTimer > 0 && !z.seesPlayer && (pos.distanceToSquared(investigation) < 0.72 ||
-          (z.searchStep > 0 && z.blockedTime > 0.85))) {
-        this.lookAround(z);
-      }
-      const chasing = z.alertTimer > 0;
+      let chasing = false;
       let moveX = 0;
       let moveZ = 0;
-      let heading = z.group.rotation.y;
+      if (!knocked) {
+        z.sightTimer -= dt;
+        if (z.sightTimer <= 0) {
+          const facing = Math.sin(z.group.rotation.y) * dx + Math.cos(z.group.rotation.y) * dz;
+          const canNotice = !safePlayer && dist < aggroDist && Math.abs(dy) < 11 && (dist < 6 || facing > -0.15 * dist || z.alertTimer > 0);
+          z.seesPlayer = canNotice && this.hasClearSight(pos, playerPos, 1.6, isCrouching ? 0.94 : 1.35);
+          if (z.seesPlayer) this.rememberTarget(z, playerPos, z.isRunner ? 9 : 7);
+          z.sightTimer = 0.18 + Math.random() * 0.15;
+        }
+        const investigation = z.searchStep ? z.searchTarget : z.lastTarget;
+        if (z.alertTimer > 0 && !z.seesPlayer && (pos.distanceToSquared(investigation) < 0.72 ||
+            (z.searchStep > 0 && z.blockedTime > 0.85))) {
+          this.lookAround(z);
+        }
+        chasing = z.alertTimer > 0;
+        let heading = z.group.rotation.y;
 
-      if (chasing) {
-        const destination = z.searchStep ? z.searchTarget : z.lastTarget;
-        const detour = !z.seesPlayer || Math.abs(pos.y - destination.y) > 0.8 || z.blockedTime > 0.20;
-        z.routeTimer -= dt;
-        if (detour && z.routeTimer <= 0 && pathBudget > 0 && z.onGround) {
-          z.route = findZombieRoute(this.world, pos, destination);
-          z.routeIndex = 0;
-          z.routeTimer = 0.65 + Math.random() * 0.45;
-          pathBudget--;
+        if (chasing) {
+          const destination = z.searchStep ? z.searchTarget : z.lastTarget;
+          const detour = !z.seesPlayer || Math.abs(pos.y - destination.y) > 0.8 || z.blockedTime > 0.20;
+          z.routeTimer -= dt;
+          if (detour && z.routeTimer <= 0 && pathBudget > 0 && z.onGround) {
+            z.route = findZombieRoute(this.world, pos, destination);
+            z.routeIndex = 0;
+            z.routeTimer = 0.65 + Math.random() * 0.45;
+            pathBudget--;
+          }
+          while (z.routeIndex < z.route.length && pos.distanceToSquared(z.route[z.routeIndex]) < 0.12) z.routeIndex++;
+          const target = (detour && z.route[z.routeIndex]) || destination;
+          const targetX = target.x - pos.x;
+          const targetZ = target.z - pos.z;
+          const targetDist = Math.hypot(targetX, targetZ);
+          const spd = z.speed * (isNight ? 1.12 : 1.0) * (z.searchStep ? 0.65 : 1);
+          if (targetDist > (target === destination ? 0.64 : 0.15)) {
+            moveX = (targetX / targetDist) * spd;
+            moveZ = (targetZ / targetDist) * spd;
+            heading = Math.atan2(targetX, targetZ);
+          }
+        } else {
+          z.wanderTimer -= dt;
+          if (z.wanderTimer <= 0) {
+            z.wanderTimer = 2 + Math.random() * 4;
+            z.wanderAngle = Math.random() * Math.PI * 2;
+          }
+          moveX = Math.sin(z.wanderAngle) * z.speed * 0.35;
+          moveZ = Math.cos(z.wanderAngle) * z.speed * 0.35;
+          heading = z.wanderAngle;
         }
-        while (z.routeIndex < z.route.length && pos.distanceToSquared(z.route[z.routeIndex]) < 0.12) z.routeIndex++;
-        const target = (detour && z.route[z.routeIndex]) || destination;
-        const targetX = target.x - pos.x;
-        const targetZ = target.z - pos.z;
-        const targetDist = Math.hypot(targetX, targetZ);
-        const spd = z.speed * (isNight ? 1.12 : 1.0) * (z.searchStep ? 0.65 : 1);
-        if (targetDist > (target === destination ? 0.64 : 0.15)) {
-          moveX = (targetX / targetDist) * spd;
-          moveZ = (targetZ / targetDist) * spd;
-          heading = Math.atan2(targetX, targetZ);
-        }
-      } else {
-        z.wanderTimer -= dt;
-        if (z.wanderTimer <= 0) {
-          z.wanderTimer = 2 + Math.random() * 4;
-          z.wanderAngle = Math.random() * Math.PI * 2;
-        }
-        moveX = Math.sin(z.wanderAngle) * z.speed * 0.35;
-        moveZ = Math.cos(z.wanderAngle) * z.speed * 0.35;
-        heading = z.wanderAngle;
+        const turn = heading - z.group.rotation.y;
+        z.group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 10));
       }
-      const turn = heading - z.group.rotation.y;
-      z.group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 10));
 
       // Blend knockback velocity (frame-rate independent)
-      const kbDrag = Math.exp(-dt * 6);
+      const kbDrag = Math.exp(-dt * (knocked ? 7 : 6));
       z.vel.x *= kbDrag;
       z.vel.z *= kbDrag;
       z.vel.y -= 22 * dt;
@@ -675,21 +708,23 @@ export class ZombieManager {
       // Solid Zombie-to-Zombie separation so zombies NEVER merge inside each other!
       let sepX = 0;
       let sepZ = 0;
-      for (const { zombie: other, position: op } of crowd) {
-        if (other === z) continue;
-        if (Math.abs(op.y - pos.y) > 1.5) continue;
-        const sdx = pos.x - op.x;
-        const sdz = pos.z - op.z;
-        const minDist = (z.isBrute || other.isBrute) ? 1.02 : 0.84;
-        const d2 = sdx * sdx + sdz * sdz;
-        if (d2 < minDist * minDist) {
-          const d = Math.sqrt(d2);
-          if (d < 0.001) continue;
-          const nx = sdx / d;
-          const nz = sdz / d;
-          const push = (minDist - d) * 6.5;
-          sepX += nx * push;
-          sepZ += nz * push;
+      if (!knocked) {
+        for (const { zombie: other, position: op } of crowd) {
+          if (other === z) continue;
+          if (Math.abs(op.y - pos.y) > 1.5) continue;
+          const sdx = pos.x - op.x;
+          const sdz = pos.z - op.z;
+          const minDist = (z.isBrute || other.isBrute) ? 1.02 : 0.84;
+          const d2 = sdx * sdx + sdz * sdz;
+          if (d2 < minDist * minDist) {
+            const d = Math.sqrt(d2);
+            if (d < 0.001) continue;
+            const nx = sdx / d;
+            const nz = sdz / d;
+            const push = (minDist - d) * 6.5;
+            sepX += nx * push;
+            sepZ += nz * push;
+          }
         }
       }
 
@@ -704,37 +739,43 @@ export class ZombieManager {
       // Move X with 1-block auto step-up or barricade bashing
       const nextX = pos.x + totalVX * dt;
       const hitX = this.collidesAt(nextX, pos.y, pos.z);
-      if (!hitX) {
+      const campX = isCampSafe({ x: nextX, y: pos.y, z: pos.z }, this.world.generatorVersion, 0.6);
+      if (!hitX && !campX) {
         pos.x = nextX;
-      } else if (z.onGround && !this.collidesAt(nextX, pos.y + 1.05, pos.z)) {
+      } else if (!knocked && !campX && z.onGround && !this.collidesAt(nextX, pos.y + 1.05, pos.z)) {
         pos.x = nextX;
         pos.y += 1.02;
         z.onGround = false;
-      } else if (!hitX.car && chasing && z.bashCooldown <= 0) {
-        this.tryBashBlock(hitX.bx, hitX.by, hitX.bz, z);
+      } else if (!knocked && !campX && !hitX?.car && chasing && z.bashCooldown <= 0) {
+        const bash = this.findBashableBlock(nextX, pos.y, pos.z, z.onGround);
+        if (bash) this.tryBashBlock(bash.bx, bash.by, bash.bz, z);
       }
 
       // Move Z
       const nextZ = pos.z + totalVZ * dt;
       const hitZ = this.collidesAt(pos.x, pos.y, nextZ);
-      if (!hitZ) {
+      const campZ = isCampSafe({ x: pos.x, y: pos.y, z: nextZ }, this.world.generatorVersion, 0.6);
+      if (!hitZ && !campZ) {
         pos.z = nextZ;
-      } else if (z.onGround && !this.collidesAt(pos.x, pos.y + 1.05, nextZ)) {
+      } else if (!knocked && !campZ && z.onGround && !this.collidesAt(pos.x, pos.y + 1.05, nextZ)) {
         pos.z = nextZ;
         pos.y += 1.02;
         z.onGround = false;
-      } else if (!hitZ.car && chasing && z.bashCooldown <= 0) {
-        this.tryBashBlock(hitZ.bx, hitZ.by, hitZ.bz, z);
+      } else if (!knocked && !campZ && !hitZ?.car && chasing && z.bashCooldown <= 0) {
+        const bash = this.findBashableBlock(pos.x, pos.y, nextZ, z.onGround);
+        if (bash) this.tryBashBlock(bash.bx, bash.by, bash.bz, z);
       }
       const moved = Math.hypot(pos.x - oldX, pos.z - oldZ);
       const wanted = Math.hypot(moveX, moveZ) * dt;
-      z.blockedTime = wanted > 0 && moved < wanted * 0.35
-        ? Math.min(2, z.blockedTime + dt)
-        : Math.max(0, z.blockedTime - dt * 2);
+      if (!knocked) {
+        z.blockedTime = wanted > 0 && moved < wanted * 0.35
+          ? Math.min(2, z.blockedTime + dt)
+          : Math.max(0, z.blockedTime - dt * 2);
+      }
 
       // Move Y (gravity — clean top-of-block landing with ZERO vertical jitter!)
       const nextY = pos.y + z.vel.y * dt;
-      const hitY = this.collidesAt(pos.x, nextY, pos.z);
+      const hitY = this.collidesAt(pos.x, nextY, pos.z, z.vel.y <= 0 ? -0.001 : 0.05);
       if (!hitY) {
         pos.y = nextY;
         z.onGround = false;
@@ -747,18 +788,21 @@ export class ZombieManager {
       }
 
       // Limb walk animation
-      z.walkPhase = (z.walkPhase + moved * 3.1) % (Math.PI * 4);
-      z.walkWeight = THREE.MathUtils.damp(z.walkWeight, Math.min(1, moved / (dt * z.speed)), 12, dt);
-      const swing = Math.sin(z.walkPhase) * 0.65 * z.walkWeight;
-      z.leftLeg.rotation.x = swing;
-      z.rightLeg.rotation.x = -swing;
-      const reach = Math.sin(z.attackMotion * Math.PI) * 0.85;
-      const posture = z.isRunner ? -0.86 : z.isBrute ? -0.56 : -0.70;
-      z.leftArm.rotation.x = posture + swing * 0.38 - reach;
-      z.rightArm.rotation.x = posture - swing * 0.35 - reach * 0.84;
-      z.leftForearm.rotation.x = -0.28 - reach * 0.2;
-      z.rightForearm.rotation.x = -0.36 - reach * 0.3;
-      z.head.rotation.z = Math.sin(z.walkPhase * 0.5) * 0.06 * z.walkWeight;
+      if (!knocked) {
+        z.walkPhase = (z.walkPhase + moved * 3.1) % (Math.PI * 4);
+        const targetWalkWeight = dt > 0 ? Math.min(1, moved / (dt * z.speed)) : 0;
+        z.walkWeight = THREE.MathUtils.damp(z.walkWeight, targetWalkWeight, 12, dt);
+        const swing = Math.sin(z.walkPhase) * 0.65 * z.walkWeight;
+        z.leftLeg.rotation.x = swing;
+        z.rightLeg.rotation.x = -swing;
+        const reach = Math.sin(z.attackMotion * Math.PI) * 0.85;
+        const posture = z.isRunner ? -0.86 : z.isBrute ? -0.56 : -0.70;
+        z.leftArm.rotation.x = posture + swing * 0.38 - reach;
+        z.rightArm.rotation.x = posture - swing * 0.35 - reach * 0.84;
+        z.leftForearm.rotation.x = -0.28 - reach * 0.2;
+        z.rightForearm.rotation.x = -0.36 - reach * 0.3;
+        z.head.rotation.z = Math.sin(z.walkPhase * 0.5) * 0.06 * z.walkWeight;
+      }
 
       // Keep HP bar facing the player cleanly
       if (z.hpBarGroup.visible) {
@@ -768,7 +812,7 @@ export class ZombieManager {
       if (dist < 10) nearbyThreatCount++;
 
       // Melee attack on player
-      if (!safePlayer && dist < (z.isBrute ? 1.75 : 1.55) && Math.abs(dy) < 1.9 && z.attackCooldown <= 0) {
+      if (!knocked && !safePlayer && dist < (z.isBrute ? 1.75 : 1.55) && Math.abs(dy) < 1.9 && z.attackCooldown <= 0) {
         if (this.hasClearSight(pos, playerPos)) {
           z.attackCooldown = z.isBrute ? 1.35 : z.isRunner ? 0.85 : 1.15;
           z.attackMotion = 1;
@@ -781,6 +825,7 @@ export class ZombieManager {
   }
 
   tryBashBlock(bx, by, bz, zombie) {
+    if (isCampSafe({ x: bx, y: by, z: bz }, this.world.generatorVersion)) return;
     const b = this.world.getBlock(bx, by, bz);
     const info = BLOCK_INFO[b];
     if (bashableBlock(b)) {
@@ -788,7 +833,7 @@ export class ZombieManager {
       zombie.attackMotion = 1;
       const key = this.world.damageKey(bx, by, bz);
       const hits = (this.world.blockDamage.get(key) || 0) + 1;
-      const maxHits = info?.zombieHits || (info?.isWindow ? 1 : 4);
+      const maxHits = info?.zombieHits ? info.zombieHits + (this.carpentryLevel || 0) * 2 : (info?.isWindow ? 1 : 4);
       sound.mineHit();
       this.particles.burst(new THREE.Vector3(bx + 0.5, by + 0.5, bz + 0.5), 0x8b6238, 5, 2.2);
       if (hits >= maxHits) {

@@ -58,7 +58,7 @@ function createCityPainter(map) {
   const areaFeatures = map.areas.map(([type, points]) =>
     ({ type, points, bounds: boundsOf(points, type === 'parking' ? 3 : 0) }));
   const buildingFeatures = map.buildings.map(([id, type, levels, points]) =>
-    ({ id, type, levels, points, bounds: boundsOf(points) }));
+    ({ id, type, levels, points, bounds: boundsOf(points, 1) }));
 
   const segmentChunks = indexFeatures(roadSegments);
   const areaChunks = indexFeatures(areaFeatures);
@@ -167,12 +167,19 @@ function createCityPainter(map) {
             entryScore = score;
           }
         }
-      } else if (!stair && building.levels > 1) {
+      }
+    }
+    if (building.levels > 1) {
+      for (const { x, z, wall } of cells) {
+        if (wall) continue;
         let clear = true;
         for (let dz = 0; dz < 4 && clear; dz++) for (let dx = 0; dx < 6; dx++) {
           if (!isInterior(x + dx, z + dz)) { clear = false; break; }
         }
-        if (clear) stair = { x, z };
+        if (clear && !(entry && insideFlight(entry.x - entry.dx, entry.z - entry.dz, { x, z }))) {
+          stair = { x, z };
+          break;
+        }
       }
     }
     const bedSpace = (x, z) => isInterior(x, z) && !insideFlight(x, z, stair) &&
@@ -367,7 +374,7 @@ function createCityPainter(map) {
       }
       const interiorWidth = b.x1 - b.x0 - 1;
       const interiorDepth = b.z1 - b.z0 - 1;
-      if (b.entry && b.levels > 1 && interiorWidth >= 6 && interiorDepth >= 4 &&
+      if (b.entry && b.levels > 1 && interiorWidth >= 6 && interiorDepth >= 5 &&
           interiorWidth * interiorDepth >= 45) {
         b.stair = {
           x: b.entry.x - b.x0 < b.x1 - b.entry.x ? b.x1 - 6 : b.x0 + 1,
@@ -536,7 +543,7 @@ function createCityPainter(map) {
         if (!isDoorApproach(x + 2, z)) set(x + 2, ground + 1, z, BLOCK.BENCH);
       }
       if (cell.water && !cell.bridge) block = BLOCK.AIR;
-      if (cell.parking && ((x + 32) % 4 === 0 && (z + 32) % 8 < 6)) block = BLOCK.PARKING_LINE;
+      if (cell.parking && ((x & 3) === 0 && (z & 7) < 6)) block = BLOCK.PARKING_LINE;
       setLocal(lx, ground, lz, block);
       if (cell.rail) setLocal(lx, ground + 1, lz, cell.rail);
       if (cell.park && rng() < 0.032 && (improved ? treeHasSpace(x, z) : !buildings.some(b => inRing(x + 0.5, z + 0.5, b.points)))) {
@@ -580,5 +587,7 @@ function createCityPainter(map) {
   };
 }
 
+export const REAL_CITY_BOUNDS = ekaterinburg.bounds;
+export const RIVERSIDE_BOUNDS = riverside.bounds;
 export const paintRealCityChunk = createCityPainter(ekaterinburg);
 export const paintRiversideChunk = createCityPainter(riverside);

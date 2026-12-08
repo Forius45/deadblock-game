@@ -60,16 +60,15 @@ for (let column = 0; column < avenues.length - 1; column++) {
 }
 
 for (const x of crossings) {
-  for (const z of [-78, -59, -35, -20, 1, 20, 78, 93, 112, 129]) {
-    props.push([x - 6, z, [BLOCK.LAMP_POST, BLOCK.LAMP_POST, BLOCK.STREETLIGHT]]);
+  for (const z of [-78, -60, -35, -20, 1, 20, 78, 93, 112, 129]) {
+    props.push([x - 5, z, [BLOCK.LAMP_POST, BLOCK.LAMP_POST, BLOCK.STREETLIGHT]]);
   }
 }
-for (const [x, z] of [[16, 1], [-30, -15], [38, 77], [-73, 78], [91, 112]]) {
+for (const [x, z] of [[14, -4], [-33, -15], [37, 76], [-75, 76], [90, 110]]) {
   props.push([x, z, [BLOCK.TRANSIT_STOP]], [x + 1, z, [BLOCK.BENCH]]);
 }
-for (const [x, z] of [[14, 14], [-1, 14], [23, 75], [61, -42], [-32, 75], [-111, -46]]) {
+for (const [x, z] of [[2, 14], [-1, 12], [22, 76], [59, -44], [-33, 76], [-112, -45]]) {
   props.push([x, z, [BLOCK.PLANTER]], [x + 1, z, [BLOCK.RECYCLING_BIN]]);
 }
-props.push([15, 5, [BLOCK.LAMP_POST, BLOCK.LAMP_POST, BLOCK.STREETLIGHT]]);
 
 export default { bounds, roads, areas, buildings, props };

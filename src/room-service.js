@@ -96,7 +96,15 @@ function dropView(d) {
 function addRoomDrop(room, loot, now) {
   if (room.drops.size >= DROP_LIMIT) room.drops.delete(room.drops.keys().next().value);
   const id = ++room.nextDrop;
-  room.drops.set(id, { id, ...loot, ammo: loot.ammo || 0, createdAt: now });
+  let y = loot.y;
+  if (room.world?.hasChunkAt?.(loot.x, loot.z)) {
+    const bx = Math.floor(loot.x);
+    const bz = Math.floor(loot.z);
+    let floorY = Math.max(1, Math.min(room.world.sizeY - 1, Math.floor(loot.y)));
+    while (floorY > 1 && !room.world.isSolid(bx, floorY - 1, bz)) floorY--;
+    if (floorY > 1) y = Math.min(y, floorY + 0.14);
+  }
+  room.drops.set(id, { id, ...loot, y, ammo: loot.ammo || 0, createdAt: now });
 }
 
 function recordZombieDeath(room, victim, now) {
@@ -320,7 +328,7 @@ function updatePlayer(room, player, body) {
     const existing = room.vehicles.get(raw.id);
     if (existing && existing.driverId && existing.driverId !== player.id) continue;
     const wantsDrive = Boolean(raw.driving) && player.alive && player.vehicleId === raw.id;
-    const authoritative = !existing || (priorDriver === raw.id && (wantsDrive || fresh));
+    const authoritative = !existing || (priorDriver === raw.id && fresh);
     if (!fresh && !wantsDrive) continue;
     if (wantsDrive) {
       for (const other of room.vehicles.values()) {
@@ -376,29 +384,31 @@ function updatePlayer(room, player, body) {
     const trader = room.city.actors.get('supply');
     player.supplyPurchased = body.buySupply === true && sanctuary && player.alive && !player.driving &&
       Math.hypot(trader.x - player.x, trader.y - player.y, trader.z - player.z) <= 6 && room.city.supply.take();
-    for (const change of Array.isArray(body.blocks) ? body.blocks.slice(0, 48) : []) {
-      if (!Array.isArray(change) || change.length !== 4) continue;
-      const [x,y,z,block] = change;
-      if (![x,y,z,block].every(Number.isInteger) || !Object.hasOwn(BLOCK_INFO, block) || y < 1 || y >= room.world.sizeY ||
-          isCampSafe({ x, y, z }, room.world.generatorVersion) ||
-          Math.hypot(x+.5-player.x,y+.5-player.y,z+.5-player.z) > 8) continue;
-      const key = [x,y,z].join(',');
-      if (room.changes.size >= EDIT_LIMIT && !room.changes.has(key)) continue;
-      room.world.setBlock(x,y,z,block);
-      room.changes.set(key, { change, revision: ++room.revision });
-    }
-    for (const hit of Array.isArray(body.hits) ? body.hits.slice(0, 16) : []) {
-      if (!Array.isArray(hit)) continue;
-      const [id, damage] = hit;
-      const victim = room.zombies.get(id);
-      if (!victim || sanctuary || !Number.isFinite(damage) || damage < 1 || damage > 150 ||
-          Math.hypot(victim.x-player.x, victim.y-player.y, victim.z-player.z) > 66 ||
-          !canHitZombie(room.world, player, victim)) continue;
-      victim.hp -= damage;
-      if (victim.hp <= 0) {
-        room.zombies.delete(id);
-        player.kills = (player.kills || 0) + 1;
-        recordZombieDeath(room, victim, now);
+    if (player.alive) {
+      for (const change of Array.isArray(body.blocks) ? body.blocks.slice(0, 48) : []) {
+        if (!Array.isArray(change) || change.length !== 4) continue;
+        const [x,y,z,block] = change;
+        if (![x,y,z,block].every(Number.isInteger) || !Object.hasOwn(BLOCK_INFO, block) || y < 1 || y >= room.world.sizeY ||
+            isCampSafe({ x, y, z }, room.world.generatorVersion) ||
+            Math.hypot(x+.5-player.x,y+.5-player.y,z+.5-player.z) > 8) continue;
+        const key = [x,y,z].join(',');
+        if (room.changes.size >= EDIT_LIMIT && !room.changes.has(key)) continue;
+        room.world.setBlock(x,y,z,block);
+        room.changes.set(key, { change, revision: ++room.revision });
+      }
+      for (const hit of Array.isArray(body.hits) ? body.hits.slice(0, 16) : []) {
+        if (!Array.isArray(hit)) continue;
+        const [id, damage] = hit;
+        const victim = room.zombies.get(id);
+        if (!victim || sanctuary || !Number.isFinite(damage) || damage < 1 || damage > 150 ||
+            Math.hypot(victim.x-player.x, victim.y-player.y, victim.z-player.z) > 66 ||
+            !canHitZombie(room.world, player, victim)) continue;
+        victim.hp -= damage;
+        if (victim.hp <= 0) {
+          room.zombies.delete(id);
+          player.kills = (player.kills || 0) + 1;
+          recordZombieDeath(room, victim, now);
+        }
       }
     }
     if (player.alive && !sanctuary && !player.driving) {
@@ -435,12 +445,22 @@ function updatePlayer(room, player, body) {
     .map(dropView);
   const vehicles = nearbyVehicles(room, player);
   const safe = isCampSafe(player, room.world.generatorVersion);
-  const damage = safe ? 0 : player.damage;
-  const banditDamage = safe ? 0 : player.banditDamage;
-  player.damage = 0;
-  player.banditDamage = 0;
-  const kills = player.kills || 0;
-  player.kills = 0;
+  if (fresh) {
+    player.lastOutcome = {
+      damage: safe ? 0 : player.damage,
+      banditDamage: safe ? 0 : player.banditDamage,
+      kills: player.kills || 0,
+    };
+    player.damage = 0;
+    player.banditDamage = 0;
+    player.kills = 0;
+  }
+  const replay = !fresh && Number.isSafeInteger(body.sequence) && body.sequence === player.sequence
+    ? player.lastOutcome
+    : null;
+  const damage = safe ? 0 : (fresh ? player.lastOutcome.damage : (replay?.damage ?? 0));
+  const banditDamage = safe ? 0 : (fresh ? player.lastOutcome.banditDamage : (replay?.banditDamage ?? 0));
+  const kills = fresh ? player.lastOutcome.kills : (replay?.kills ?? 0);
   return { clock: roomClock(room, now), revision: room.revision, deathId: room.nextDeath,
     players: [...room.players.values()].map(view), blocks, vehicles, deaths, drops, damage, banditDamage, kills,
     npcs: room.city.snapshots(),

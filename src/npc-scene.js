@@ -19,6 +19,13 @@ export class NpcScene {
     this.visible.clear();
   }
 
+  hide(id) {
+    const entry = this.visible.get(id);
+    if (!entry) return;
+    entry.avatar.visible = false;
+    this.visible.delete(id);
+  }
+
   update(states, dt, observer) {
     const present = new Set();
     for (const state of states) {
@@ -67,7 +74,7 @@ export class NpcScene {
     this.ray.set(origin, direction);
     let best = null;
     for (const { avatar, definition, state } of this.visible.values()) {
-      if ((definition.role === 'bandit') !== hostileOnly) continue;
+      if ((definition.role === 'bandit') !== hostileOnly || state?.hp <= 0) continue;
       const { x, y, z } = avatar.position;
       this.bounds.min.set(x - 0.33, y, z - 0.33);
       this.bounds.max.set(x + 0.33, y + 1.87, z + 0.33);

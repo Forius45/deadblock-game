@@ -10,8 +10,8 @@ export function loadSettings() {
       const parsed = JSON.parse(raw);
       const fpsLimit = VALID_FPS_LIMITS.has(parsed.fpsLimit) ? parsed.fpsLimit : 0;
       return {
-        sensitivity: typeof parsed.sensitivity === 'number' ? parsed.sensitivity : 1.0,
-        volume: typeof parsed.volume === 'number' ? parsed.volume : 0.65,
+        sensitivity: Number.isFinite(parsed.sensitivity) ? Math.max(0.2, Math.min(2.5, parsed.sensitivity)) : 1.0,
+        volume: Number.isFinite(parsed.volume) ? Math.max(0, Math.min(1, parsed.volume)) : 0.65,
         fpsLimit,
         showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : true,
         turnUrl: typeof parsed.turnUrl === 'string' ? parsed.turnUrl : '',

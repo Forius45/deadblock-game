@@ -66,6 +66,7 @@ export class RoomClient {
     this.nextSync = 0;
     this.lastSuccess = performance.now();
     this.controller = new AbortController();
+    this.left = false;
     world.onBlockEdit = (x, y, z, block) => this.edits.set([x,y,z].join(','), [x,y,z,block]);
     zombieManager.networkDamage = (zombie, amount) => {
       if (zombie.roomId) this.hits.push([zombie.roomId, Math.min(150, amount)]);
@@ -101,21 +102,23 @@ export class RoomClient {
   }
 
   close(leave = true) {
-    if (this.closed) return;
-    this.closed = true;
-    this.controller.abort();
-    this.settleSupply(false);
-    for (const entry of this.players.values()) this.removePlayer(entry);
-    this.players.clear();
-    this.zombies.clear();
-    this.dirtyVehicles.clear();
-    this.claimedDrops.clear();
-    this.zombieManager.clearAll();
-    this.zombieManager.networkDamage = null;
-    this.world.onBlockEdit = null;
-    if (this.fleet) this.fleet.onVehicleChange = null;
-    if (this.dropManager) this.dropManager.onRoomDropPickup = null;
-    if (leave) {
+    if (!this.closed) {
+      this.closed = true;
+      this.controller.abort();
+      this.settleSupply(false);
+      for (const entry of this.players.values()) this.removePlayer(entry);
+      this.players.clear();
+      this.zombies.clear();
+      this.dirtyVehicles.clear();
+      this.claimedDrops.clear();
+      this.zombieManager.clearAll();
+      this.zombieManager.networkDamage = null;
+      this.world.onBlockEdit = null;
+      if (this.fleet) this.fleet.onVehicleChange = null;
+      if (this.dropManager) this.dropManager.onRoomDropPickup = null;
+    }
+    if (leave && !this.left) {
+      this.left = true;
       this.transport.request('leave', { code: this.info.code, token: this.info.token }, AbortSignal.timeout(1500))
         .catch(() => {}).finally(() => this.transport.close?.());
     }
@@ -180,7 +183,7 @@ export class RoomClient {
       visible.add(state.id);
       let entry = this.zombies.get(state.id);
       if (!entry) {
-        const zombie = this.zombieManager.spawnZombie(state.x, state.z, state.variant || 'walker', state.y);
+        const zombie = this.zombieManager.spawnZombie(state.x, state.z, state.variant || 'walker', state.y, true);
         if (!zombie) continue;
         zombie.roomId = state.id;
         zombie.maxHp = state.maxHp || zombie.maxHp || 100;

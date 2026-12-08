@@ -17,11 +17,14 @@ if (!fs.existsSync(htmlPath)) {
 
 let html = fs.readFileSync(htmlPath, 'utf8').replace(/\r*\n/g, '\n');
 
-// Always extract the exact hashed JS/CSS referenced by the fresh dist/index.html
+// Always extract all exact hashed JS/CSS referenced by the fresh dist/index.html
 // (never guess via readdirSync, which could pick an old stale asset!).
-const jsMatch = html.match(/<script[^>]*src="([^"]+\.js)"[^>]*><\/script>/i);
-const cssMatch = html.match(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/i)
-  || html.match(/<link[^>]*href="([^"]+\.css)"[^>]*rel="stylesheet"[^>]*>/i);
+const jsRefs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+\.js)"[^>]*><\/script>/gi)].map((m) => m[1]);
+const cssRefs = [...html.matchAll(/<link\b[^>]*>/gi)]
+  .map((m) => m[0])
+  .filter((tag) => /\brel=["']stylesheet["']/i.test(tag))
+  .map((tag) => tag.match(/\bhref="([^"]+\.css)"/i)?.[1])
+  .filter(Boolean);
 
 const resolveDistAsset = (ref) => {
   if (!ref) return null;
@@ -30,26 +33,26 @@ const resolveDistAsset = (ref) => {
   return fs.existsSync(full) ? full : null;
 };
 
-const jsPath = resolveDistAsset(jsMatch?.[1]);
-const cssPath = resolveDistAsset(cssMatch?.[1]);
+const jsPaths = jsRefs.map(resolveDistAsset);
+const cssPaths = cssRefs.map(resolveDistAsset);
 
-if (!cssPath || !jsPath) {
+if (!cssPaths.length || !jsPaths.length || cssPaths.some((p) => !p) || jsPaths.some((p) => !p)) {
   console.error('Не найдены актуальные JS/CSS файлы из dist/index.html. Выполните npm run build!');
   process.exit(1);
 }
 
-const css = fs.readFileSync(cssPath, 'utf8');
-const js = fs.readFileSync(jsPath, 'utf8');
+const css = cssPaths.map((p) => fs.readFileSync(p, 'utf8')).join('\n');
+const js = jsPaths.map((p) => fs.readFileSync(p, 'utf8')).join('\n');
 
-const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
-const safeCss = css.replace(/<\/style>/gi, '<\\/style>');
+const safeJs = js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
+const safeCss = css.replace(/<\/(style)/gi, '<\\/$1');
 
 html = html.replace(/<script[^>]*src="[^"]+"[^>]*><\/script>\s*/gi, '');
 html = html.replace(/<link[^>]*rel="stylesheet"[^>]*>\s*/gi, '');
 html = html.replace(/<link[^>]*rel="modulepreload"[^>]*>\s*/gi, '');
 
 html = html.replace('</head>', () => `  <style>\n${safeCss}\n  </style>\n</head>`);
-html = html.replace('</body>', () => `  <script>\n(function(){\n${safeJs}\n})();\n  </script>\n</body>`);
+html = html.replace('</body>', () => `  <script>\n(function(){\n'use strict';\n${safeJs}\n})();\n  </script>\n</body>`);
 
 // 1. Standalone root file for quick sharing
 const rootOut = path.join(__dirname, 'МёртвыйБлок.html');

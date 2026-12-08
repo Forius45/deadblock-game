@@ -192,13 +192,15 @@ export class ZomboidState {
     if (!sk || sk.level >= 5) return;
     const mult = this.hasTrait('fast_learner') ? 1.5 : 1.0;
     sk.xp += amount * mult;
-    const needed = 60 + sk.level * 50;
-    if (sk.xp >= needed) {
+    while (sk.level < 5) {
+      const needed = 60 + sk.level * 50;
+      if (sk.xp < needed) break;
       sk.xp -= needed;
       sk.level++;
       const def = SKILL_DEFS.find((d) => d.id === skillId);
       if (onLevelUp && def) onLevelUp(def, sk.level);
     }
+    if (sk.level >= 5) sk.xp = 0;
   }
 
   // Inflict a localized PZ body wound from a zombie attack or fall!
@@ -211,34 +213,33 @@ export class ZomboidState {
     const r = Math.random();
     const res = this.getProfession().infectionResist || 0;
     const aidResist = this.getSkillLevel('firstAid') * 0.06;
+    const severity = { scratch: 1, laceration: 2, bite: 3, fracture: 4 };
+    const newWound = r < 0.14 ? 'bite' : r < 0.42 ? 'laceration' : r < 0.72 ? 'scratch' : null;
 
-    if (r < 0.14) {
-      part.wound = 'bite';
-      part.bandaged = false;
-      part.dirty = false;
-      part.healTimer = 140;
-      if (Math.random() < Math.max(0.25, 0.78 - res - aidResist)) {
+    if (newWound) {
+      const curSev = severity[part.wound] || 0;
+      const newSev = severity[newWound];
+      const newTimer = newWound === 'bite' ? 140 : newWound === 'laceration' ? 95 : 60;
+      const infChance = newWound === 'bite'
+        ? Math.max(0.25, 0.78 - res - aidResist)
+        : newWound === 'laceration'
+          ? Math.max(0.08, 0.28 - res - aidResist)
+          : Math.max(0.03, 0.10 - res - aidResist);
+
+      if (part.wound !== 'fracture' && newSev >= curSev) {
+        part.wound = newWound;
+        part.bandaged = false;
+        part.dirty = false;
+        part.healTimer = Math.max(part.healTimer || 0, newTimer);
+      }
+      if (Math.random() < infChance) {
         part.infected = true;
       }
-      if (onToast) onToast(`🩸 УКУС: ${partName}! Срочно перевяжите и примите антибиотики!`);
-    } else if (r < 0.42) {
-      part.wound = 'laceration';
-      part.bandaged = false;
-      part.dirty = false;
-      part.healTimer = 95;
-      if (Math.random() < Math.max(0.08, 0.28 - res - aidResist)) {
-        part.infected = true;
+      if (onToast) {
+        if (newWound === 'bite') onToast(`🩸 УКУС: ${partName}! Срочно перевяжите и примите антибиотики!`);
+        else if (newWound === 'laceration') onToast(`🩸 Рваная рана: ${partName}! Нужен Бинт.`);
+        else onToast(`🩹 Царапина: ${partName}.`);
       }
-      if (onToast) onToast(`🩸 Рваная рана: ${partName}! Нужен Бинт.`);
-    } else if (r < 0.72) {
-      part.wound = 'scratch';
-      part.bandaged = false;
-      part.dirty = false;
-      part.healTimer = 60;
-      if (Math.random() < Math.max(0.03, 0.10 - res - aidResist)) {
-        part.infected = true;
-      }
-      if (onToast) onToast(`🩹 Царапина: ${partName}.`);
     }
     this.stress = Math.min(100, this.stress + 16);
   }
@@ -249,6 +250,8 @@ export class ZomboidState {
     if (part.wound !== 'fracture') {
       part.wound = 'fracture';
       part.bandaged = false;
+      part.dirty = false;
+      part.dirtyTimer = 0;
       part.healTimer = 180;
       const partName = BODY_PARTS.find((b) => b.id === legId).name;
       if (onToast) onToast(`🦴 ПЕРЕЛОМ: ${partName}! Бег невозможен — наложите Шину!`);
@@ -266,7 +269,7 @@ export class ZomboidState {
   }
 
   hasDirtyBandage() {
-    return Object.values(this.body).some((p) => p.bandaged && p.dirty);
+    return Object.values(this.body).some((p) => p.bandaged && p.dirty && p.wound !== 'fracture');
   }
 
   hasLegFracture() {
@@ -278,14 +281,20 @@ export class ZomboidState {
 
   // Bandage a specific body part (or worst bleeding/dirty part automatically)
   applyBandage(partId = null) {
+    const severity = { bite: 3, laceration: 2, scratch: 1 };
     const targetId =
       partId ||
-      Object.keys(this.body).find(
-        (k) => this.body[k].wound && this.body[k].wound !== 'fracture' && (!this.body[k].bandaged || this.body[k].dirty)
-      );
+      Object.keys(this.body)
+        .filter((k) => this.body[k].wound && this.body[k].wound !== 'fracture' && (!this.body[k].bandaged || this.body[k].dirty))
+        .sort((a, b) => {
+          const pa = this.body[a];
+          const pb = this.body[b];
+          if (pa.bandaged !== pb.bandaged) return pa.bandaged ? 1 : -1;
+          return (severity[pb.wound] || 0) - (severity[pa.wound] || 0);
+        })[0];
     if (!targetId) return null;
     const p = this.body[targetId];
-    if (!p.wound || p.wound === 'fracture') return null;
+    if (!p || !p.wound || p.wound === 'fracture') return null;
     p.bandaged = true;
     p.dirty = false;
     p.dirtyTimer = 55; // becomes dirty after 55s of bleeding under wrap
@@ -298,8 +307,10 @@ export class ZomboidState {
       Object.keys(this.body).find((k) => this.body[k].wound === 'fracture' && !this.body[k].bandaged);
     if (!targetId) return null;
     const p = this.body[targetId];
-    if (p.wound !== 'fracture') return null;
+    if (!p || p.wound !== 'fracture') return null;
     p.bandaged = true;
+    p.dirty = false;
+    p.dirtyTimer = 0;
     p.healTimer = Math.min(p.healTimer, 75);
     return BODY_PARTS.find((b) => b.id === targetId)?.name || targetId;
   }
@@ -332,7 +343,10 @@ export class ZomboidState {
     let infectionDps = 0;
 
     for (const p of Object.values(this.body)) {
-      if (!p.wound) continue;
+      if (!p.wound) {
+        p.infected = false;
+        continue;
+      }
 
       if (!p.bandaged) {
         if (p.wound === 'scratch') woundDps += 0.45;
@@ -352,9 +366,14 @@ export class ZomboidState {
           }
         }
         if (p.healTimer <= 0) {
-          p.wound = null;
-          p.bandaged = false;
-          p.dirty = false;
+          if (p.infected) {
+            p.healTimer = 1;
+          } else {
+            p.wound = null;
+            p.bandaged = false;
+            p.dirty = false;
+            continue;
+          }
         }
       }
 
@@ -437,30 +456,42 @@ export class ZomboidState {
 
   deserialize(data) {
     if (!data) return;
+    const clamp = (v, min, max, fallback = 0) =>
+      Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+    const VALID_WOUNDS = new Set(['scratch', 'laceration', 'bite', 'fracture']);
     const profession = Object.hasOwn(PROFESSIONS, data.professionId) ? data.professionId : 'firefighter';
     const traits = Array.isArray(data.traits) ? data.traits : [];
     this.reset(profession, traits.filter((id) => TRAITS.some((trait) => trait.id === id)));
     if (data.skills) {
       for (const s of SKILL_DEFS) {
-        if (data.skills[s.id]) {
-          this.skills[s.id] = {
-            level: data.skills[s.id].level || 0,
-            xp: data.skills[s.id].xp || 0,
-          };
+        const src = data.skills[s.id];
+        if (src) {
+          const level = Number.isFinite(src.level) ? Math.max(0, Math.min(5, Math.floor(src.level))) : 0;
+          const xp = level >= 5 ? 0 : (Number.isFinite(src.xp) ? Math.max(0, src.xp) : 0);
+          this.skills[s.id] = { level, xp };
         }
       }
     }
     if (data.body) {
       for (const bp of BODY_PARTS) {
-        if (data.body[bp.id]) {
-          this.body[bp.id] = { ...this.body[bp.id], ...data.body[bp.id] };
+        const src = data.body[bp.id];
+        if (src) {
+          const wound = VALID_WOUNDS.has(src.wound) ? src.wound : null;
+          this.body[bp.id] = {
+            wound,
+            bandaged: Boolean(src.bandaged && wound),
+            infected: Boolean(src.infected && wound),
+            dirty: Boolean(src.dirty && wound && wound !== 'fracture'),
+            healTimer: wound && Number.isFinite(src.healTimer) ? Math.max(0, src.healTimer) : 0,
+            dirtyTimer: Number.isFinite(src.dirtyTimer) ? Math.max(0, src.dirtyTimer) : 0,
+          };
         }
       }
     }
-    this.stress = data.stress || 0;
-    this.boredom = data.boredom || 0;
-    this.sickness = data.sickness || 0;
-    this.wetness = data.wetness || 0;
+    this.stress = clamp(data.stress, 0, 100, 0);
+    this.boredom = clamp(data.boredom, 0, 100, 0);
+    this.sickness = clamp(data.sickness, 0, 100, 0);
+    this.wetness = clamp(data.wetness, 0, 100, 0);
     this.helicopterTriggered = Boolean(data.helicopterTriggered);
     this.helicopterActiveTimer = Number.isFinite(data.helicopterActiveTimer)
       ? Math.max(0, data.helicopterActiveTimer)

@@ -45,6 +45,7 @@ namespace DeadBlockLauncher
         private Version remoteLauncherVersion;
         private string remoteChangelog = "";
         private bool isBusy = false;
+        private WebClient activeClient;
 
         private Label lblStatus;
         private Label lblInstalled;
@@ -117,14 +118,29 @@ namespace DeadBlockLauncher
             {
                 updateBaseUrl = NormalizeUrl(File.ReadAllText(sidecarUrlFile, Encoding.UTF8));
             }
-            else if (File.Exists(savedUrlPath))
+            if (string.IsNullOrEmpty(updateBaseUrl) && File.Exists(savedUrlPath))
             {
                 updateBaseUrl = NormalizeUrl(File.ReadAllText(savedUrlPath, Encoding.UTF8));
             }
-            else if (!string.IsNullOrEmpty(DEFAULT_UPDATE_URL) && !DEFAULT_UPDATE_URL.StartsWith("__"))
+            if (string.IsNullOrEmpty(updateBaseUrl) && !string.IsNullOrEmpty(DEFAULT_UPDATE_URL) && !DEFAULT_UPDATE_URL.StartsWith("__"))
             {
                 updateBaseUrl = NormalizeUrl(DEFAULT_UPDATE_URL);
             }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            try { if (activeClient != null) activeClient.CancelAsync(); } catch { }
+            base.OnFormClosing(e);
+        }
+
+        private static void DeleteTempFile(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path);
+            }
+            catch { }
         }
 
         private string NormalizeUrl(string raw)
@@ -331,24 +347,34 @@ namespace DeadBlockLauncher
             RefreshButtons();
 
             WebClient wc = new WebClient();
+            activeClient = wc;
             wc.Encoding = Encoding.UTF8;
             wc.Headers.Add("User-Agent", "DeadBlockLauncher/2.0");
             wc.DownloadStringCompleted += delegate(object sender, DownloadStringCompletedEventArgs e)
             {
+                if (activeClient == wc) activeClient = null;
                 wc.Dispose();
+                if (IsDisposed || Disposing) return;
                 isBusy = false;
 
-                if (e.Error != null)
+                if (e.Cancelled || e.Error != null)
                 {
+                    remoteVersion = "";
+                    remoteHash = "";
+                    remoteLauncherFile = "";
+                    remoteLauncherVersion = null;
                     lblStatus.ForeColor = Error;
-                    lblStatus.Text = "Нет связи с сервером обновлений. Можно играть офлайн.";
-                    if (File.Exists(localGamePath))
+                    lblStatus.Text = e.Cancelled ? "Проверка обновлений отменена." : "Нет связи с сервером обновлений. Можно играть офлайн.";
+                    if (!e.Cancelled)
                     {
-                        txtChangelog.Text = "Не удалось подключиться к серверу:\r\n" + e.Error.Message + "\r\n\r\nВы всё равно можете нажать «ИГРАТЬ» в уже скачанную версию!";
-                    }
-                    else
-                    {
-                        txtChangelog.Text = "Ошибка подключения к серверу:\r\n" + e.Error.Message + "\r\n\r\nПроверьте адрес через кнопку «Сервер».";
+                        if (File.Exists(localGamePath))
+                        {
+                            txtChangelog.Text = "Не удалось подключиться к серверу:\r\n" + e.Error.Message + "\r\n\r\nВы всё равно можете нажать «ИГРАТЬ» в уже скачанную версию!";
+                        }
+                        else
+                        {
+                            txtChangelog.Text = "Ошибка подключения к серверу:\r\n" + e.Error.Message + "\r\n\r\nПроверьте адрес через кнопку «Сервер».";
+                        }
                     }
                     RefreshButtons();
                     return;
@@ -361,11 +387,14 @@ namespace DeadBlockLauncher
                 remoteHash = ExtractJsonString(json, "gameSha256");
                 remoteLauncherFile = ExtractJsonString(json, "launcherFile");
                 Version.TryParse(ExtractJsonString(json, "launcherVersion"), out remoteLauncherVersion);
-                remoteChangelog = ExtractJsonString(json, "changelog").Replace("\\n", "\r\n");
+                remoteChangelog = Regex.Replace(ExtractJsonString(json, "changelog"), @"\r?\n", "\r\n");
                 string date = ExtractJsonString(json, "date");
 
                 if (string.IsNullOrEmpty(remoteVersion))
                 {
+                    remoteHash = "";
+                    remoteLauncherFile = "";
+                    remoteLauncherVersion = null;
                     lblStatus.ForeColor = Error;
                     lblStatus.Text = "Файл version.json не найден по указанному адресу.";
                     RefreshButtons();
@@ -400,7 +429,13 @@ namespace DeadBlockLauncher
             }
             catch (Exception ex)
             {
+                if (activeClient == wc) activeClient = null;
+                wc.Dispose();
                 isBusy = false;
+                remoteVersion = "";
+                remoteHash = "";
+                remoteLauncherFile = "";
+                remoteLauncherVersion = null;
                 lblStatus.ForeColor = Error;
                 lblStatus.Text = "Некорректный адрес сервера: " + ex.Message;
                 RefreshButtons();
@@ -419,9 +454,11 @@ namespace DeadBlockLauncher
 
             string tempPath = localGamePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             WebClient wc = new WebClient();
+            activeClient = wc;
             wc.Headers.Add("User-Agent", "DeadBlockLauncher/2.0");
             wc.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs ev)
             {
+                if (IsDisposed || Disposing) return;
                 if (ev.ProgressPercentage >= 0 && ev.ProgressPercentage <= 100)
                 {
                     progressBar.Value = ev.ProgressPercentage;
@@ -429,14 +466,20 @@ namespace DeadBlockLauncher
             };
             wc.DownloadFileCompleted += delegate(object s, System.ComponentModel.AsyncCompletedEventArgs ev)
             {
+                if (activeClient == wc) activeClient = null;
                 wc.Dispose();
+                if (IsDisposed || Disposing)
+                {
+                    DeleteTempFile(tempPath);
+                    return;
+                }
 
-                if (ev.Error != null)
+                if (ev.Cancelled || ev.Error != null)
                 {
                     isBusy = false;
-                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                    DeleteTempFile(tempPath);
                     lblStatus.ForeColor = Error;
-                    lblStatus.Text = "Ошибка загрузки: " + ev.Error.Message;
+                    lblStatus.Text = ev.Cancelled ? "Загрузка отменена." : "Ошибка загрузки: " + ev.Error.Message;
                     RefreshButtons();
                     return;
                 }
@@ -465,7 +508,7 @@ namespace DeadBlockLauncher
                 {
                     lblStatus.ForeColor = Error;
                     lblStatus.Text = "Не удалось установить игру: " + ex.Message;
-                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                    DeleteTempFile(tempPath);
                 }
                 isBusy = false;
                 RefreshButtons();
@@ -478,6 +521,9 @@ namespace DeadBlockLauncher
             }
             catch (Exception ex)
             {
+                if (activeClient == wc) activeClient = null;
+                wc.Dispose();
+                DeleteTempFile(tempPath);
                 isBusy = false;
                 lblStatus.ForeColor = Error;
                 lblStatus.Text = "Ошибка адреса загрузки: " + ex.Message;
@@ -501,8 +547,11 @@ namespace DeadBlockLauncher
             gameWindow.FormClosed += delegate
             {
                 gameWindow = null;
-                Show();
-                Activate();
+                if (!IsDisposed)
+                {
+                    Show();
+                    Activate();
+                }
             };
             Hide();
             gameWindow.Show();
@@ -522,47 +571,73 @@ namespace DeadBlockLauncher
 
         private void OpenServerConfigDialog()
         {
-            Form dlg = new Form();
-            dlg.Text = "Настройка сервера обновлений";
-            dlg.Size = new Size(470, 185);
-            dlg.StartPosition = FormStartPosition.CenterParent;
-            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-            dlg.MaximizeBox = false;
-            dlg.MinimizeBox = false;
-            dlg.BackColor = Ink;
-            dlg.ForeColor = Color.White;
-
-            Label lbl = new Label();
-            lbl.Text = "Вставьте ссылку на сайт/папку с обновлениями\n(например: https://mygame.netlify.app или GitHub Pages):";
-            lbl.Font = new Font("Consolas", 9F);
-            lbl.Bounds = new Rectangle(16, 14, 425, 36);
-            dlg.Controls.Add(lbl);
-
-            TextBox tb = new TextBox();
-            tb.Text = updateBaseUrl;
-            tb.Font = new Font("Consolas", 9.5F);
-            tb.BackColor = PanelTone;
-            tb.ForeColor = Color.White;
-            tb.Bounds = new Rectangle(16, 56, 422, 26);
-            dlg.Controls.Add(tb);
-
-            Button ok = MakeButton("Сохранить и проверить", 16, 98, 220, 34, PanelTone);
-            ok.Click += delegate
+            using (Form dlg = new Form())
             {
-                updateBaseUrl = NormalizeUrl(tb.Text);
-                File.WriteAllText(savedUrlPath, updateBaseUrl, Encoding.UTF8);
-                dlg.DialogResult = DialogResult.OK;
-                dlg.Close();
-            };
-            dlg.Controls.Add(ok);
+                dlg.Text = "Настройка сервера обновлений";
+                dlg.Size = new Size(470, 185);
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.BackColor = Ink;
+                dlg.ForeColor = Color.White;
 
-            Button cancel = MakeButton("Отмена", 338, 98, 100, 34, Ink);
-            cancel.Click += delegate { dlg.Close(); };
-            dlg.Controls.Add(cancel);
+                Label lbl = new Label();
+                lbl.Text = "Вставьте ссылку на сайт/папку с обновлениями\n(например: https://mygame.netlify.app или GitHub Pages):";
+                lbl.Font = new Font("Consolas", 9F);
+                lbl.Bounds = new Rectangle(16, 14, 425, 36);
+                dlg.Controls.Add(lbl);
 
-            if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(updateBaseUrl))
-            {
-                CheckForUpdates();
+                TextBox tb = new TextBox();
+                tb.Text = updateBaseUrl;
+                tb.Font = new Font("Consolas", 9.5F);
+                tb.BackColor = PanelTone;
+                tb.ForeColor = Color.White;
+                tb.Bounds = new Rectangle(16, 56, 422, 26);
+                dlg.Controls.Add(tb);
+
+                Button ok = MakeButton("Сохранить и проверить", 16, 98, 220, 34, PanelTone);
+                ok.Click += delegate
+                {
+                    string nextUrl = NormalizeUrl(tb.Text);
+                    if (nextUrl != updateBaseUrl)
+                    {
+                        remoteVersion = "";
+                        remoteFile = "game.html";
+                        remoteHash = "";
+                        remoteLauncherFile = "";
+                        remoteLauncherVersion = null;
+                        remoteChangelog = "";
+                    }
+                    updateBaseUrl = nextUrl;
+                    try
+                    {
+                        File.WriteAllText(savedUrlPath, updateBaseUrl, Encoding.UTF8);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Не удалось сохранить настройки сервера: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    RefreshButtons();
+                    dlg.DialogResult = DialogResult.OK;
+                    dlg.Close();
+                };
+                dlg.Controls.Add(ok);
+
+                Button cancel = MakeButton("Отмена", 338, 98, 100, 34, Ink);
+                cancel.Click += delegate { dlg.Close(); };
+                dlg.Controls.Add(cancel);
+
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    if (!string.IsNullOrEmpty(updateBaseUrl)) CheckForUpdates();
+                    else
+                    {
+                        lblStatus.Text = "Откройте «Сервер» и укажите адрес обновлений.";
+                        lblStatus.ForeColor = Amber;
+                        RefreshButtons();
+                    }
+                }
             }
         }
 
@@ -573,11 +648,24 @@ namespace DeadBlockLauncher
             string pattern = "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"";
             Match m = Regex.Match(json, pattern, RegexOptions.Singleline);
             if (!m.Success) return "";
-            return m.Groups[1].Value
-                .Replace("\\\"", "\"")
-                .Replace("\\\\", "\\")
-                .Replace("\\r\\n", "\n")
-                .Replace("\\t", "\t");
+            return Regex.Replace(m.Groups[1].Value, @"\\(u[0-9a-fA-F]{4}|.)", match =>
+            {
+                string esc = match.Groups[1].Value;
+                if (esc.Length == 5 && esc[0] == 'u')
+                    return ((char)Convert.ToInt32(esc.Substring(1), 16)).ToString();
+                switch (esc)
+                {
+                    case "\"": return "\"";
+                    case "\\": return "\\";
+                    case "/": return "/";
+                    case "b": return "\b";
+                    case "f": return "\f";
+                    case "n": return "\n";
+                    case "r": return "\r";
+                    case "t": return "\t";
+                    default: return esc;
+                }
+            });
         }
 
         [STAThread]

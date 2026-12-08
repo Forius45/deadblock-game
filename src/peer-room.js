@@ -95,7 +95,7 @@ function waitForChannel(channel, signal) {
     () => channel.readyState === 'closed');
 }
 
-export function servePeer(channel, engine, roomCode) {
+export function servePeer(channel, engine, roomCode, onMemberChange = null) {
   let member;
   channel.addEventListener('message', event => {
     if (typeof event.data !== 'string' || event.data.length > 32768) return;
@@ -103,12 +103,19 @@ export function servePeer(channel, engine, roomCode) {
     try { request = JSON.parse(event.data); } catch { return; }
     if (!request || !Number.isSafeInteger(request.id)) return;
     let response;
+    let joined = false;
+    let left = false;
     try {
       const { action, data } = request;
-      if (action === 'join' && !member) member = response = engine.request('join', { code: roomCode, name: data?.name });
-      else if (member && member.token === data?.token && ['tick','leave','respawn'].includes(action)) {
+      if (action === 'join' && !member) {
+        member = response = engine.request('join', { code: roomCode, name: data?.name });
+        joined = true;
+      } else if (member && member.token === data?.token && ['tick','leave','respawn'].includes(action)) {
         response = engine.request(action, { ...data, code: roomCode, token: member.token });
-        if (action === 'leave') member = null;
+        if (action === 'leave') {
+          member = null;
+          left = true;
+        }
         if (action === 'respawn') member = response;
       } else throw roomError('Сначала войдите в комнату.', 404);
       response = { value: response };
@@ -117,14 +124,20 @@ export function servePeer(channel, engine, roomCode) {
     }
     const json = JSON.stringify(response);
     for (let offset = 0; offset < json.length && channel.readyState === 'open'; offset += FRAME_SIZE) {
-      channel.send(JSON.stringify({ id: request.id, data: json.slice(offset, offset + FRAME_SIZE),
-        last: offset + FRAME_SIZE >= json.length }));
+      try {
+        channel.send(JSON.stringify({ id: request.id, data: json.slice(offset, offset + FRAME_SIZE),
+          last: offset + FRAME_SIZE >= json.length }));
+      } catch {
+        break;
+      }
     }
+    if (joined || left) onMemberChange?.();
   });
   const leave = () => {
     if (!member) return;
     try { engine.request('leave', { code: roomCode, token: member.token }); } catch {}
     member = null;
+    onMemberChange?.();
   };
   channel.addEventListener('close', leave);
   return leave;
@@ -179,8 +192,18 @@ export class EmbeddedHost {
       close: () => this.close(),
     };
     this.timer = setInterval(() => {
-      if (this.lobby) this.service.request('tick', { code: this.info.code, token: this.info.token });
-      this.service.advance();
+      try {
+        const room = this.service.rooms.get(this.info.code);
+        const hostPlayer = room
+          ? [...room.players.values()].find(p => p.id === this.info.id)
+          : null;
+        if (this.lobby && hostPlayer) {
+          this.service.request('tick', { code: this.info.code, token: hostPlayer.token });
+        } else if (hostPlayer) {
+          hostPlayer.seen = Date.now();
+        }
+        this.service.advance();
+      } catch {}
     }, 1000);
   }
 
@@ -196,7 +219,13 @@ export class EmbeddedHost {
     const channel = peer.createDataChannel('deadblock');
     const controller = new AbortController();
     this.invite = { peer, channel, controller };
-    return gather(peer, await peer.createOffer(), controller.signal);
+    try {
+      const offer = await peer.createOffer();
+      return await gather(peer, offer, AbortSignal.any([controller.signal, AbortSignal.timeout(CONNECT_TIMEOUT)]));
+    } catch (error) {
+      this.cancelInvite();
+      throw error;
+    }
   }
 
   async accept(code) {
@@ -249,18 +278,25 @@ export async function answerInvite(code, signal) {
   signal.addEventListener('abort', () => peer.close(), { once: true });
   try {
     await peer.setRemoteDescription(description);
-    const answer = await gather(peer, await peer.createAnswer(), signal);
+    const gatherSignal = AbortSignal.any([signal, AbortSignal.timeout(CONNECT_TIMEOUT)]);
+    const answer = await gather(peer, await peer.createAnswer(), gatherSignal);
     return {
       answer,
       async join(name) {
-        await waitFor(() => Boolean(channel), peer, ['datachannel','connectionstatechange'],
-          AbortSignal.any([signal, AbortSignal.timeout(120000)]), 'Приглашение истекло. Попросите новое приглашение.',
-          () => ['failed','closed'].includes(peer.connectionState));
-        const incoming = await connection;
-        await waitForChannel(incoming, signal);
-        const request = remoteRequests(incoming);
-        const info = await request('join', { name }, signal);
-        return { info, transport: { request, close: () => peer.close() } };
+        try {
+          await waitFor(() => Boolean(channel), peer, ['datachannel','connectionstatechange'],
+            AbortSignal.any([signal, AbortSignal.timeout(120000)]), 'Приглашение истекло. Попросите новое приглашение.',
+            () => ['failed','closed'].includes(peer.connectionState));
+          const incoming = await connection;
+          await waitForChannel(incoming, signal);
+          const request = remoteRequests(incoming);
+          const joinSignal = AbortSignal.any([signal, AbortSignal.timeout(CONNECT_TIMEOUT)]);
+          const info = await request('join', { name }, joinSignal);
+          return { info, transport: { request, close: () => peer.close() } };
+        } catch (error) {
+          peer.close();
+          throw error;
+        }
       },
     };
   } catch (error) {

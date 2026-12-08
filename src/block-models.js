@@ -293,8 +293,12 @@ for (const [name, source] of [['hood', carHood], ['cabin', carCabin], ['trunk', 
 }
 for (const start of [true, false]) {
   const name = start ? 'chest_start_' : 'chest_end_';
-  const half = BLOCK_MODELS.chest.map(([x,y,z,X,Y,Z,tile,shade]) =>
-    [start ? x : 0, y, z, start ? 1 : X, Y, Z, tile, shade]);
+  const half = BLOCK_MODELS.chest.flatMap(([x, y, z, X, Y, Z, tile, shade], i) => {
+    if (i < 3) return [[start ? x : 0, y, z, start ? 1 : X, Y, Z, tile, shade]];
+    if (i === (start ? 3 : 4)) return [[x, y, z, X, Y, Z, tile, shade]];
+    if (i === 5) return [[start ? 0.94 : 0, y, z, start ? 1 : 0.06, Y, Z, tile, shade]];
+    return [];
+  });
   BLOCK_MODELS[name + 'x'] = half;
   BLOCK_MODELS[name + 'z'] = rotate(half);
 }

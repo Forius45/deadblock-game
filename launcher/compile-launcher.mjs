@@ -23,11 +23,11 @@ if (!csc) {
   process.exit(1);
 }
 
-const rawUrl = (process.argv[2] || 'https://forius45.github.io/deadblock-game').trim().replace(/\/+$/, '');
+const rawUrl = (process.argv[2]?.trim() || 'https://forius45.github.io/deadblock-game').replace(/[\r\n]+/g, '').replace(/\/+$/, '');
 let code = fs.readFileSync(srcPath, 'utf8');
 if (rawUrl) {
   const escaped = rawUrl.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  code = code.replace('__DEFAULT_UPDATE_URL__', escaped);
+  code = code.replace('__DEFAULT_UPDATE_URL__', () => escaped);
 }
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deadblock-launcher-'));
 const tempCs = path.join(tempDir, 'Launcher.cs');

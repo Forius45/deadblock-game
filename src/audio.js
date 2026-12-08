@@ -8,11 +8,18 @@ class SoundEngine {
   }
 
   init() {
+    if (typeof window === 'undefined') return;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this.createNoiseBuffer();
+      try {
+        this.ctx = new AudioCtx();
+        this.createNoiseBuffer();
+      } catch {
+        this.ctx = null;
+        this.noiseBuffer = null;
+        return;
+      }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -20,6 +27,7 @@ class SoundEngine {
   }
 
   setVolume(v) {
+    if (!Number.isFinite(v)) return;
     this.volume = Math.max(0, Math.min(1, v));
     if (this.ambient) this.ambient.level = -1;
   }
@@ -36,7 +44,9 @@ class SoundEngine {
   }
 
   playTone(freqStart, freqEnd, duration, type = 'square', gainVal = 0.25) {
-    if (!this.ctx || this.volume <= 0.001) return;
+    if (!this.ctx || this.ctx.state !== 'running' || this.volume <= 0.001) return;
+    const peak = gainVal * this.volume;
+    if (peak <= 0.0001) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -45,8 +55,8 @@ class SoundEngine {
     if (freqEnd !== freqStart) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
     }
-    gain.gain.setValueAtTime(gainVal * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    gain.gain.setValueAtTime(peak, now);
+    gain.gain.exponentialRampToValueAtTime(Math.min(0.0001, peak * 0.01), now + duration);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
     osc.start(now);
@@ -54,7 +64,9 @@ class SoundEngine {
   }
 
   playNoise(duration, filterFreq = 1200, filterType = 'lowpass', gainVal = 0.3, delay = 0) {
-    if (!this.ctx || !this.noiseBuffer || this.volume <= 0.001) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.noiseBuffer || this.volume <= 0.001) return;
+    const peak = gainVal * this.volume;
+    if (peak <= 0.0001) return;
     const now = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -62,8 +74,8 @@ class SoundEngine {
     filter.type = filterType;
     filter.frequency.setValueAtTime(filterFreq, now);
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0.002, gainVal * this.volume), now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    gain.gain.setValueAtTime(peak, now);
+    gain.gain.exponentialRampToValueAtTime(Math.min(0.0001, peak * 0.01), now + duration);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.ctx.destination);
@@ -73,8 +85,17 @@ class SoundEngine {
 
   ambience(weather, indoors = false, night = false) {
     if (!this.ctx || !this.noiseBuffer) return;
+    if (!weather || this.volume <= 0.001) {
+      if (this.ambient) {
+        try { this.ambient.source.stop(); } catch {}
+        this.ambient.source.disconnect();
+        this.ambient.filter.disconnect();
+        this.ambient.gain.disconnect();
+        this.ambient = null;
+      }
+      return;
+    }
     if (!this.ambient) {
-      if (!weather) return;
       const source = this.ctx.createBufferSource();
       const filter = this.ctx.createBiquadFilter();
       const gain = this.ctx.createGain();
@@ -92,7 +113,7 @@ class SoundEngine {
       gain.gain.value = 0;
       source.connect(filter).connect(gain).connect(this.ctx.destination);
       source.start();
-      this.ambient = { filter, gain, level: -1, frequency: -1 };
+      this.ambient = { source, filter, gain, level: -1, frequency: -1 };
     }
     const wet = weather === 'acid_rain';
     const blizzard = weather === 'blizzard';
@@ -174,6 +195,13 @@ class SoundEngine {
   step(surface, running) {
     const gain = running ? 1.15 : 0.8;
     const pitch = 0.85 + Math.random() * 0.3;
+    if (surface === 'metal') {
+      this.playNoise(0.038, 3100 * pitch, 'bandpass', 0.32 * gain);
+      this.playTone(218 * pitch, 203 * pitch, 0.16, 'sine', 0.12 * gain);
+      this.playTone(495 * pitch, 488 * pitch, 0.09, 'sine', 0.048 * gain);
+      this.playNoise(0.10, 620, 'lowpass', 0.25 * gain, 0.018);
+      return;
+    }
     const [rustle, duration] = surface === 'grass' ? [2600, 0.13] :
       surface === 'dirt' ? [1750, 0.11] : surface === 'wood' ? [1250, 0.082] : [2100, 0.072];
     this.playNoise(duration, rustle * pitch, 'bandpass', 0.23 * gain);
@@ -183,7 +211,16 @@ class SoundEngine {
   }
 
   jump() {
-    this.playTone(130, 230, 0.11, 'triangle', 0.16);
+    this.playNoise(0.10, 1750, 'bandpass', 0.23);
+    this.playNoise(0.12, 3400, 'highpass', 0.065, 0.035);
+  }
+
+  land(surface, impact) {
+    const weight = Math.min(1, impact / 15);
+    this.step(surface, false);
+    this.playTone(96, 42, 0.14, 'sine', 0.32 * weight);
+    this.playNoise(0.15, 780, 'lowpass', 0.42 * weight, 0.023);
+    this.playNoise(0.09, 2450, 'bandpass', 0.17 * weight, 0.084);
   }
 
   mineHit() {
@@ -201,9 +238,17 @@ class SoundEngine {
     this.playNoise(0.05, 600, 'lowpass', 0.18);
   }
 
-  doorToggle() {
-    this.playTone(140, 200, 0.14, 'sawtooth', 0.14);
-    this.playNoise(0.09, 500, 'bandpass', 0.12);
+  doorToggle(closing) {
+    const pitch = 0.93 + Math.random() * 0.14;
+    if (closing) {
+      this.playTone(118 * pitch, 53, 0.15, 'triangle', 0.23);
+      this.playNoise(0.16, 490, 'lowpass', 0.42);
+      this.playNoise(0.04, 2850, 'bandpass', 0.31, 0.037);
+    } else {
+      this.playNoise(0.045, 2400, 'bandpass', 0.29);
+      this.playTone(246 * pitch, 332 * pitch, 0.23, 'triangle', 0.07);
+      this.playNoise(0.21, 850 * pitch, 'bandpass', 0.16, 0.024);
+    }
   }
 
   swing() {
@@ -231,8 +276,14 @@ class SoundEngine {
   }
 
   reload() {
-    this.playTone(500, 720, 0.07, 'square', 0.14);
-    setTimeout(() => this.playTone(680, 960, 0.08, 'square', 0.16), 220);
+    this.playNoise(0.035, 3200, 'bandpass', 0.24);
+    this.playNoise(0.16, 1600, 'highpass', 0.12, 0.04);
+  }
+
+  reloadComplete() {
+    this.playTone(204, 84, 0.067, 'triangle', 0.13);
+    this.playNoise(0.065, 1050, 'lowpass', 0.38);
+    this.playNoise(0.033, 3600, 'bandpass', 0.20, 0.027);
   }
 
   zombieGroan(distance = 4) {

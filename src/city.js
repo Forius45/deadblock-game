@@ -1,6 +1,6 @@
 import { BLOCK, CHUNK_SIZE, WORLD_SIZE_Y } from './constants.js';
 import { buildLegacyCityBlock } from './city-legacy.js';
-import { paintRealCityChunk, paintRiversideChunk } from './real-city.js';
+import { paintRealCityChunk, paintRiversideChunk, REAL_CITY_BOUNDS, RIVERSIDE_BOUNDS } from './real-city.js';
 import { CAMP_VERSION, paintCamp } from './camp.js';
 
 export const CITY_GROUND = 6;
@@ -542,22 +542,24 @@ function buildLot(set, x0, z0, x1, z1, front, type, floors, random, version, sty
       const doorRoomZ = stairsSouth ? z0 + 2 : z1 - 2;
       set(x1 - 2, y, bedZ, BLOCK.BED_HEAD_X);
       set(x1 - 1, y, bedZ, BLOCK.BED_FOOT_X);
-      for (let h = 0; h < 3; h++) {
-        for (let x = x1 - 3; x < x1; x++) {
-          set(x, y + h, wallZ, h === 1 && x === x1 - 2 ? BLOCK.GLASS : BLOCK.PLANKS);
+      if (version < 5 || x1 - x0 >= 8) {
+        for (let h = 0; h < 3; h++) {
+          for (let x = x1 - 3; x < x1; x++) {
+            set(x, y + h, wallZ, h === 1 && x === x1 - 2 ? BLOCK.GLASS : BLOCK.PLANKS);
+          }
+          set(x1 - 3, y + h, bedZ, BLOCK.PLANKS);
+          if (h === 2) set(x1 - 3, y + h, doorRoomZ, BLOCK.PLANKS);
         }
-        set(x1 - 3, y + h, bedZ, BLOCK.PLANKS);
-        if (h === 2) set(x1 - 3, y + h, doorRoomZ, BLOCK.PLANKS);
       }
       // Varied interior props: storage chest, furnace, searchable shelf, or bench!
       const propZ = stairsSouth ? z0 + 1 : z1 - 1;
       if (front !== 'west' && !(x0 + 2 === doorX - outsideX && propZ === doorZ - outsideZ)) {
         if (level === 0 && style === 'cottage') {
           set(x0 + 2, y, propZ, BLOCK.FURNACE);
-          if (x0 + 3 !== doorX - outsideX) set(x0 + 3, y, propZ, BLOCK.CHEST);
+          if (x0 + 3 !== doorX - outsideX && (version < 5 || x0 + 3 < x1 - 2)) set(x0 + 3, y, propZ, BLOCK.CHEST);
         } else if (level === 0 && style === 'townhouse') {
           set(x0 + 2, y, propZ, BLOCK.CHEST);
-          if (x0 + 3 !== doorX - outsideX) set(x0 + 3, y, propZ, BLOCK.SHELF);
+          if (x0 + 3 !== doorX - outsideX && (version < 5 || x0 + 3 < x1 - 2)) set(x0 + 3, y, propZ, BLOCK.SHELF);
         } else {
           set(x0 + 2, y, propZ, sr() < 0.55 ? BLOCK.SHELF : BLOCK.BENCH);
         }
@@ -768,7 +770,7 @@ function paintVillage(set, randomAt) {
   set(12, FIRST_FLOOR, -118, BLOCK.VILLAGE_SIGN);
 }
 
-function buildCountryChunk(originX, originZ, set, randomAt, version) {
+function buildCountryChunk(originX, originZ, set, randomAt, version, skipVillage = false) {
   const cx = Math.floor(originX / CHUNK_SIZE), cz = Math.floor(originZ / CHUNK_SIZE);
   for (let bx = cx - 1; bx <= cx + 1; bx++) {
     for (let bz = cz - 1; bz <= cz + 1; bz++) {
@@ -783,7 +785,7 @@ function buildCountryChunk(originX, originZ, set, randomAt, version) {
       }
     }
   }
-  if (originX >= -32 && originX <= 32 && originZ >= -160 && originZ <= -96) paintVillage(set, randomAt);
+  if (!skipVillage && originX >= -32 && originX <= 32 && originZ >= -160 && originZ <= -96) paintVillage(set, randomAt);
 }
 
 function streetWreck(set, x, z, alongX, version = 7) {
@@ -799,7 +801,7 @@ function streetWreck(set, x, z, alongX, version = 7) {
   }
 }
 
-function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
+function buildCityBlock(set, bx, bz, randomAt, version, registerCar, mapBounds = null) {
   const x = STREET_OFFSET + bx * STREET_INTERVAL;
   const z = STREET_OFFSET + bz * STREET_INTERVAL;
   const random = randomAt(bx + 1237, bz - 439);
@@ -811,6 +813,10 @@ function buildCityBlock(set, bx, bz, randomAt, version, registerCar) {
     for (let lotZ = 0; lotZ < 2; lotZ++) {
       const [left, right] = LOT_SPANS[lotX];
       const [north, south] = LOT_SPANS[lotZ];
+      const overlapsMap = mapBounds &&
+        x + right + 1 >= mapBounds[0] && x + left - 1 < mapBounds[2] &&
+        z + south + 1 >= mapBounds[1] && z + north - 1 < mapBounds[3];
+      if (overlapsMap) continue;
       const starter = bx === -1 && bz === -1 && lotX === 1 && lotZ === 1;
       const plaza = bx === 0 && bz === 0 && lotX === 0 && lotZ === 0;
       const styleRand = randomAt(bx * 17 + lotX * 7 + 53, bz * 19 + lotZ * 11 - 29);
@@ -913,10 +919,13 @@ export function generateCityChunk(originX, originZ, setLocal, randomAt, version 
     }
   }
   const set = (x, y, z, block) => setLocal(x - originX, y, z - originZ, block);
+  const mapBounds = version >= REAL_CITY_VERSION
+    ? (version >= RIVERSIDE_VERSION ? RIVERSIDE_BOUNDS : REAL_CITY_BOUNDS)
+    : null;
   if (version >= 6 && originZ < COUNTRY_START) {
     buildCountryChunk(originX, originZ, (x, y, z, block) => {
       if (z < COUNTRY_START) set(x, y, z, block);
-    }, randomAt, version);
+    }, randomAt, version, version >= REAL_CITY_VERSION);
     return;
   }
   const firstX = Math.floor((originX - STREET_OFFSET) / STREET_INTERVAL);
@@ -926,7 +935,7 @@ export function generateCityChunk(originX, originZ, setLocal, randomAt, version 
   for (let bx = firstX; bx <= lastX; bx++) {
     for (let bz = firstZ; bz <= lastZ; bz++) {
       if (version <= 3) buildLegacyCityBlock(set, bx, bz, randomAt, version, registerCar);
-      else buildCityBlock(set, bx, bz, randomAt, version, registerCar);
+      else buildCityBlock(set, bx, bz, randomAt, version, registerCar, mapBounds);
     }
   }
 }

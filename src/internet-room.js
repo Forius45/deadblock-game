@@ -156,13 +156,20 @@ export function channelFor(connection) {
 
   const deliver = value => {
     if (closedOnce) return false;
-    if (connection.open) {
-      connection.send(value);
-      return true;
-    }
-    if (connection.dataChannel?.readyState === 'open') {
-      connection.dataChannel.send(value);
-      return true;
+    try {
+      if (connection.open) {
+        connection.send(value);
+        return true;
+      }
+      if (connection.dataChannel?.readyState === 'open') {
+        connection.dataChannel.send(value);
+        return true;
+      }
+    } catch (error) {
+      if (error?.type !== 'not-open-yet') {
+        emitClose();
+        try { connection.close(); } catch {}
+      }
     }
     return false;
   };
@@ -180,11 +187,24 @@ export function channelFor(connection) {
 
   channel.send = value => {
     if (closedOnce) return;
-    if (outgoing.length === 0 && deliver(value)) return;
     outgoing.push(value);
+    flush();
   };
 
-  connection.on('open', flush);
+  const boundChannels = new WeakSet();
+  const bindDataChannel = () => {
+    const dc = connection.dataChannel;
+    if (!dc || boundChannels.has(dc)) return;
+    boundChannels.add(dc);
+    dc.addEventListener?.('open', flush);
+    dc.addEventListener?.('close', emitClose);
+  };
+  bindDataChannel();
+
+  connection.on('open', () => {
+    bindDataChannel();
+    flush();
+  });
   connection.on('data', data => {
     const payload = decodePayload(data);
     if (payload) channel.dispatchEvent(new MessageEvent('message', { data: payload }));
@@ -213,10 +233,12 @@ export async function openInternetRoom(host, turn, cancel, onPeerChange = null) 
 
     // Keep signaling socket alive during long sessions so new friends can always join with the 8-char code
     let reconnectAttempts = 0;
+    let reconnectTimer = null;
     const scheduleReconnect = () => {
-      if (peer.destroyed || reconnectAttempts >= 8) return;
+      if (reconnectTimer || peer.destroyed || reconnectAttempts >= 8) return;
       reconnectAttempts++;
-      setTimeout(() => {
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
         if (!peer.destroyed && peer.disconnected) {
           try { peer.reconnect(); } catch {}
         }
@@ -230,7 +252,26 @@ export async function openInternetRoom(host, turn, cancel, onPeerChange = null) 
         scheduleReconnect();
       }
     });
-    peer.on('open', () => { reconnectAttempts = 0; });
+    peer.on('open', () => {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      reconnectAttempts = 0;
+    });
+    peer.on('close', () => {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    });
+
+    let lastCount = 1;
+    const notify = () => {
+      if (peer.destroyed) return;
+      const room = host.service.rooms.get(host.info.code);
+      const count = room ? room.players.size : 1;
+      if (count !== lastCount) {
+        lastCount = count;
+        onPeerChange?.(count);
+      }
+    };
 
     peer.on('connection', connection => {
       if (connection.label !== 'deadblock') {
@@ -238,13 +279,8 @@ export async function openInternetRoom(host, turn, cancel, onPeerChange = null) 
         return;
       }
       const ch = channelFor(connection);
-      const notify = () => {
-        const room = host.service.rooms.get(host.info.code);
-        onPeerChange?.(room ? room.players.size : 1);
-      };
-      servePeer(ch, host.service, host.info.code);
-      ch.addEventListener('message', () => setTimeout(notify, 30));
-      ch.addEventListener('close', () => setTimeout(notify, 30));
+      servePeer(ch, host.service, host.info.code, notify);
+      ch.addEventListener('close', notify);
     });
     host.info.displayCode = formatted;
     return formatted;

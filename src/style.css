@@ -284,9 +284,7 @@ html, body {
 
 /* Project Zomboid Moodles */
 #pz-moodles {
-  position: absolute;
-  left: 14px;
-  top: 205px;
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -462,6 +460,8 @@ html, body {
 
 .menu-box {
   width: min(92vw, 440px);
+  max-height: 92vh;
+  overflow-y: auto;
   text-align: center;
 }
 
@@ -1154,7 +1154,7 @@ html, body {
 .radio-panel p { color: #c8bda9; margin: 10px 0; }
 .radio-panel label { display: block; font-size: 13px; margin: 12px 0 4px; }
 .radio-panel input, .radio-panel textarea { width: 100%; min-width: 0; padding: 8px 10px; color: #f2e6cc; background: #211f1a;
-  border: 1px solid #83745b; border-radius: 2px; font: inherit; }
+  border: 1px solid #83745b; border-radius: 2px; font: inherit; user-select: text; }
 .radio-join { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; }
 .radio-join label { grid-column: 1 / -1; }
 #net-room { text-transform: uppercase; letter-spacing: .15em; }
@@ -1166,8 +1166,8 @@ html, body {
 #menu-chest .chest-panel { max-height: 94vh; overflow-y: auto; }
 .chest-grid button:focus-visible, .radio-panel input:focus-visible { outline: 2px solid #f0c254; outline-offset: 2px; }
 
-#pause-room { margin-bottom: 12px; color: #f0c254; }
-#pause-room-code { user-select: text; width: 8ch; padding: 4px; font: inherit; text-align: center;
+#pause-room:not([hidden]) { display: block; margin-bottom: 12px; color: #f0c254; }
+#pause-room-code { user-select: text; width: 11ch; padding: 4px; font: inherit; text-align: center;
   background: #211f1a; border: 1px solid #83745b; color: #f2e6cc; }
 
 .radio-panel textarea { resize: vertical; min-height: 3.2em; user-select: text; }

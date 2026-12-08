@@ -1,5 +1,5 @@
 import { BLOCK_INFO } from './constants.js';
-import { Group, Mesh, MeshLambertMaterial } from 'three';
+import { DataTexture, Group, LinearMipmapLinearFilter, Mesh, MeshLambertMaterial, NearestFilter } from 'three';
 import { boxModel } from './model-geometry.js';
 
 const radius = 0.29;
@@ -11,7 +11,7 @@ export function obstacleTop(world, x, y, z) {
   let top = -Infinity;
   for (let bx = Math.floor(x - radius); bx <= Math.floor(x + radius); bx++) {
     for (let bz = Math.floor(z - radius); bz <= Math.floor(z + radius); bz++) {
-      for (let by = Math.floor(y); by <= Math.floor(y + height); by++) {
+      for (let by = Math.floor(y) - 1; by <= Math.floor(y + height); by++) {
         const info = BLOCK_INFO[world.getBlock(bx, by, bz)];
         if (!info?.solid) continue;
         let surface = by + 1;
@@ -93,6 +93,29 @@ export const FACE_PRESETS = [
 
 const avatarMaterial = new MeshLambertMaterial({ vertexColors: true });
 const bodies = [];
+const propGeos = new Map();
+const bagGeos = new Map();
+
+// Neutral woven canvas modulates the vertex dye on each backpack style.
+function canvasWeave() {
+  const size = 32;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const raised = (x + (y >> 1)) % 4 < 2;
+      const value = (raised ? 236 : 202) + ((x * 19 ^ y * 31) & 15);
+      data.set([value, value, value, 255], (y * size + x) * 4);
+    }
+  }
+  const map = new DataTexture(data, size, size);
+  map.magFilter = NearestFilter;
+  map.minFilter = LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+const bagMaterial = new MeshLambertMaterial({ vertexColors: true, map: canvasWeave() });
 
 function shadeHex(hex, factor) {
   const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 255) * factor)));
@@ -239,15 +262,13 @@ export function createAvatar() {
   heldProp.position.set(0, -0.44, -0.18);
   heldProp.visible = false;
   arms[1].add(heldProp);
-  const propGeos = new Map();
   let hasHeldItem = false;
   let isSeated = false;
 
   // Dynamic 3rd-person equipped backpack on the survivor's back!
-  const bagMesh = new Mesh(undefined, avatarMaterial);
+  const bagMesh = new Mesh(undefined, bagMaterial);
   bagMesh.visible = false;
   group.add(bagMesh);
-  const bagGeos = new Map();
 
   group.setBackpack = (bagId) => {
     if (!bagId) {
@@ -259,7 +280,7 @@ export function createAvatar() {
       const w = bagId === 'military_bag' ? 0.48 : bagId === 'hiking_bag' ? 0.44 : 0.38;
       const h = bagId === 'military_bag' ? 0.56 : bagId === 'hiking_bag' ? 0.50 : 0.42;
       const d = bagId === 'military_bag' ? 0.24 : bagId === 'hiking_bag' ? 0.20 : 0.16;
-      bagGeos.set(bagId, boxModel([
+      const parts = [
         [0, 1.08, 0.22 + d * 0.2, w, h, d, color],
         [0, 0.96, 0.22 + d * 0.72, w * 0.78, h * 0.42, 0.08, shadeHex(color, 1.15)],
         [0, 1.08 + h * 0.42, 0.22 + d * 0.2, w + 0.02, 0.07, d + 0.02, 0x2b2f2c],
@@ -268,7 +289,21 @@ export function createAvatar() {
         [-w * 0.32, 1.19, -0.158, 0.048, 0.29, 0.03, 0x333937],
         [w * 0.32, 1.19, -0.158, 0.048, 0.29, 0.03, 0x333937],
         [0, 0.99, 0.28 + d * 0.73, w * 0.65, 0.022, 0.016, 0xa2a28d],
-      ]));
+      ];
+      if (bagId === 'hiking_bag') {
+        // A rolled sleeping mat and two webbing loops change the scout's silhouette.
+        parts.push([0, 1.39, 0.29, w + 0.14, 0.12, 0.15, 0x7d8261],
+          [0, 1.39, 0.29, w + 0.13, 0.15, 0.11, 0x737856]);
+        for (const side of [-1, 1]) {
+          parts.push([side * 0.16, 1.39, 0.29, 0.035, 0.154, 0.154, 0x494639]);
+        }
+      } else if (bagId === 'military_bag') {
+        for (const side of [-1, 1]) {
+          parts.push([side * w * 0.49, 1.02, 0.265, 0.095, 0.22, 0.14, shadeHex(color, 0.86)],
+            [side * w * 0.49, 1.105, 0.27, 0.106, 0.054, 0.16, color]);
+        }
+      }
+      bagGeos.set(bagId, boxModel(parts));
     }
     bagMesh.geometry = bagGeos.get(bagId);
     bagMesh.visible = true;
@@ -283,12 +318,12 @@ export function createAvatar() {
     hasHeldItem = true;
     const kind = item.type === 'gun' ? item.id : item.type === 'melee' ? 'melee' : 'block';
     if (!propGeos.has(kind)) {
-      if (kind === 'pistol') {
+      if (kind === 'pistol' || kind === 'revolver') {
         propGeos.set(kind, boxModel([
           [0, 0.02, -0.12, 0.07, 0.08, 0.28, 0x3b414a],
           [0, -0.05, -0.02, 0.06, 0.14, 0.08, 0x22252a],
         ]));
-      } else if (kind === 'shotgun' || kind === 'rifle') {
+      } else if (kind === 'shotgun' || kind === 'rifle' || kind === 'carbine') {
         propGeos.set(kind, boxModel([
           [0, 0.02, -0.22, 0.075, 0.09, 0.62, 0x343a42],
           [0, -0.02, 0.06, 0.07, 0.10, 0.24, 0x7c4c26],
@@ -332,7 +367,7 @@ export function createAvatar() {
         [0, 1.279, 0, 0.27, 0.052, 0.32, shadeHex(coat, 0.76)],
         [0, 1.074, -0.161, 0.018, 0.388, 0.022, shadeHex(coat, 0.63)],
         [-0.148, 1.153, -0.161, 0.14, 0.10, 0.025, shadeHex(coat, 1.16)],
-        [0.143, 1.139, -0.164, 0.095, 0.043, 0.019, accent],
+        [0.143, 1.139, -0.164, 0.095, 0.043, 0.019, accent ?? shadeHex(coat, 1.25)],
         [-0.16, 0.976, -0.155, 0.12, 0.025, 0.025, shadeHex(coat, 0.72)],
         [0.16, 0.976, -0.155, 0.12, 0.025, 0.025, shadeHex(coat, 0.72)],
         // Nose & mouth
@@ -425,11 +460,20 @@ export function createAvatar() {
 
   group.pose = (phase, seated, swing, walkWeight = 1) => {
     isSeated = Boolean(seated);
+    const gait = isSeated ? 0 : walkWeight;
+    const sway = Math.sin(phase) * gait;
+    torso.rotation.y = sway * 0.075;
+    torso.position.y = Math.sin(phase) ** 2 * gait * 0.022;
+    bagMesh.rotation.y = torso.rotation.y;
+    bagMesh.rotation.z = Math.sin(2 * phase) * gait * 0.014;
+    bagMesh.position.y = torso.position.y - 0.009 * sway * sway;
     for (let i = 0; i < 2; i++) {
       const stride = Math.sin(phase) * (i ? 0.62 : -0.62) * walkWeight;
       legs[i].rotation.x = isSeated ? 1.4 : stride;
       shins[i].rotation.x = isSeated ? -1.32 : -Math.max(0, -stride) * 0.9;
       arms[i].rotation.x = isSeated ? 0.85 : -stride + (i ? swing * 0.9 : 0);
+      arms[i].position.y = 1.24 + torso.position.y;
+      arms[i].position.z = (i ? -0.35 : 0.35) * Math.sin(torso.rotation.y);
     }
     heldProp.visible = hasHeldItem && !isSeated;
   };

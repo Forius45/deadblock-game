@@ -347,7 +347,7 @@ export function createBlockAtlas() {
   drawTile(ctx, 11, (c, r, S) => {
     fillGrainTile(c, r, 0xc2985d, 8, 6, 2);
     const plankH = 16;
-    const plankTints = [0xc49a5e, 0xb88e54, 0xcca266, 0xb3884e];
+    const plankTints = ['#c49a5e', '#b88e54', '#cca266', '#b3884e'];
     for (let row = 0; row < 4; row++) {
       const y = row * plankH;
       c.fillStyle = plankTints[row];
@@ -423,7 +423,14 @@ export function createBlockAtlas() {
       c.fillStyle = shadeRgb(0x964c28, Math.floor((r() - 0.5) * 28));
       const rw = 3 + Math.floor(r() * 7);
       const rh = 2 + Math.floor(r() * 5);
-      c.fillRect(Math.floor(r() * (S - rw)), Math.floor(r() * (S - rh)), rw, rh);
+      const x = Math.floor(r() * (S - rw));
+      const y = Math.floor(r() * (S - rh));
+      // Narrow runoff beneath the pit, with bright exposed steel on the upper lip.
+      c.fillRect(x, y, rw, rh);
+      c.fillStyle = 'rgba(95,54,30,0.44)';
+      c.fillRect(x + 1, y + rh, 1 + Math.floor(r() * 2), 2 + Math.floor(r() * 8));
+      c.fillStyle = 'rgba(219,201,164,0.42)';
+      c.fillRect(x + 1, y - 1, Math.max(1, rw - 3), 1);
     }
     c.fillStyle = '#383d42';
     c.fillRect(0, 0, S, 2);

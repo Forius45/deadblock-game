@@ -148,7 +148,7 @@ export class CitySimulation {
             }
             continue;
           }
-          npc.speed = turnAndWalk(world, npc, target, 2.45, dt) / dt;
+          npc.speed = dt > 0 ? turnAndWalk(world, npc, target, 2.45, dt) / dt : 0;
           continue;
         }
         npc.task = 'Патрулирует район';
@@ -164,7 +164,7 @@ export class CitySimulation {
         }
         continue;
       }
-      npc.speed = turnAndWalk(world, npc, goal, speed, dt) / dt;
+      npc.speed = dt > 0 ? turnAndWalk(world, npc, goal, speed, dt) / dt : 0;
       if (npc.speed < 0.02) {
         npc.delay -= dt;
         if (npc.delay <= 0) {

@@ -377,11 +377,12 @@ export class VoxelWorld {
     }
 
     if (this.chunkMeshes.has(cKey)) this.buildChunkMesh(cx, cz);
-    // Keep already-rendered neighbors in sync at chunk boundaries.
-    if (lx === 0 && this.chunkMeshes.has(`${cx - 1},${cz}`)) this.buildChunkMesh(cx - 1, cz);
-    if (lx === CHUNK_SIZE - 1 && this.chunkMeshes.has(`${cx + 1},${cz}`)) this.buildChunkMesh(cx + 1, cz);
-    if (lz === 0 && this.chunkMeshes.has(`${cx},${cz - 1}`)) this.buildChunkMesh(cx, cz - 1);
-    if (lz === CHUNK_SIZE - 1 && this.chunkMeshes.has(`${cx},${cz + 1}`)) this.buildChunkMesh(cx, cz + 1);
+    // Keep already-rendered neighbors in sync at chunk boundaries (orthogonal + diagonal corner AO).
+    const dx = lx === 0 ? -1 : lx === CHUNK_SIZE - 1 ? 1 : 0;
+    const dz = lz === 0 ? -1 : lz === CHUNK_SIZE - 1 ? 1 : 0;
+    if (dx && this.chunkMeshes.has(`${cx + dx},${cz}`)) this.buildChunkMesh(cx + dx, cz);
+    if (dz && this.chunkMeshes.has(`${cx},${cz + dz}`)) this.buildChunkMesh(cx, cz + dz);
+    if (dx && dz && this.chunkMeshes.has(`${cx + dx},${cz + dz}`)) this.buildChunkMesh(cx + dx, cz + dz);
   }
 
   chestParts(x, y, z) {
@@ -439,6 +440,7 @@ export class VoxelWorld {
   }
 
   placeDoor(x, y, z) {
+    if (!this.hasChunkAt(x, z)) return false;
     if (y <= 0 || y + 1 >= this.sizeY) return false;
     if (this.getBlock(x, y, z) !== BLOCK.AIR || this.getBlock(x, y + 1, z) !== BLOCK.AIR) {
       return false;
@@ -1014,6 +1016,7 @@ export class VoxelWorld {
     let dataUnloaded = 0;
     for (const [cKey, data] of this.chunkData.entries()) {
       if (Math.max(Math.abs(data.cx - pcx), Math.abs(data.cz - pcz)) > UNLOAD_RADIUS) {
+        if (this.chunkMeshes.has(cKey)) continue;
         for (const lk of data.lightKeys) {
           this.lightBlocks.delete(lk);
         }
@@ -1379,12 +1382,21 @@ export class VoxelWorld {
 
           let parts = BLOCK_MODELS[info.customMesh];
           if (info.isDoor) {
-            const leftB = fastBlock(lx - 1, y, lz);
-            const rightB = fastBlock(lx + 1, y, lz);
-            const wallAlongX =
-              (SOLID_LUT[leftB] === 1 && !BLOCK_INFO[leftB]?.isDoor) ||
-              (SOLID_LUT[rightB] === 1 && !BLOCK_INFO[rightB]?.isDoor);
-            parts = doorModel(info.doorHalf === 'top', !info.solid, wallAlongX);
+            const baseY = info.doorHalf === 'top' ? y - 1 : y;
+            let scoreX = 0;
+            let scoreZ = 0;
+            for (const by of [baseY, baseY + 1]) {
+              if (by < 0 || by >= this.sizeY) continue;
+              const xb1 = fastBlock(lx - 1, by, lz);
+              const xb2 = fastBlock(lx + 1, by, lz);
+              const zb1 = fastBlock(lx, by, lz - 1);
+              const zb2 = fastBlock(lx, by, lz + 1);
+              if (SOLID_LUT[xb1] === 1 && !BLOCK_INFO[xb1]?.isDoor) scoreX++;
+              if (SOLID_LUT[xb2] === 1 && !BLOCK_INFO[xb2]?.isDoor) scoreX++;
+              if (SOLID_LUT[zb1] === 1 && !BLOCK_INFO[zb1]?.isDoor) scoreZ++;
+              if (SOLID_LUT[zb2] === 1 && !BLOCK_INFO[zb2]?.isDoor) scoreZ++;
+            }
+            parts = doorModel(info.doorHalf === 'top', !info.solid, scoreX >= scoreZ);
           }
           if (parts) {
             for (let pi = 0; pi < parts.length; pi++) {

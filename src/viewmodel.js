@@ -63,7 +63,8 @@ export class ViewModel3D {
     const bounce = Math.max(nearbyGlow, flashlightOn ? 1 - daylight : 0);
     this.hemi.intensity = (0.55 + dayFactor * 0.55) * daylight + bounce * 0.32;
     this.dirLight.intensity = (0.65 + dayFactor * 0.65) * daylight + bounce * 0.35;
-    this.root.visible = daylight > 0.02 || bounce > 0.04;
+    this.ambientVisible = daylight > 0.02 || bounce > 0.04;
+    this.root.visible = this.ambientVisible;
   }
 
   addBox(parent, w, h, d, x, y, z, colorOrMat, rx = 0, ry = 0, rz = 0) {
@@ -212,6 +213,10 @@ export class ViewModel3D {
       box(0.12, 0.028, 0.028, 0, 0.11, 0, 0x8d959b);
       box(0.055, 0.045, 0.018, 0, 0.045, 0.078, 0xd2b360);
       box(0.16, 0.032, 0.018, 0, -0.015, 0.076, 0xa8b0b5);
+    } else if (item.id === 'bottle_cap') {
+      this.addCylinder(group, 0.088, 0.022, 0, 0xb8382c);
+      this.addCylinder(group, 0.082, 0.008, 0.014, 0xd8d8d0);
+      this.addCylinder(group, 0.094, 0.009, -0.008, 0x9aa0a6);
     } else {
       const color = item.id === 'ammo_shotgun' ? 0x984b39 : item.id === 'ammo_rifle' ? 0x5b6546 : 0x77734f;
       box(0.23, 0.13, 0.17, 0, -0.025, 0, color);
@@ -549,6 +554,7 @@ export class ViewModel3D {
         this.muzzleMesh.rotation.z = Math.random() * Math.PI;
       }
     }
+    this.root.visible = this.ambientVisible !== false || muzzleFlash > 0 || item?.id === 'torch';
     this.flashLight.intensity = muzzleFlash > 0 ? 4.5 : 0;
 
     // Second render pass with cleared depth buffer (never clips into blocks!)

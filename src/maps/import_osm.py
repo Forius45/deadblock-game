@@ -37,7 +37,7 @@ def ring_area(points):
 
 
 def join_rings(parts):
-    remaining = list(parts)
+    remaining = [list(p) for p in parts if len(p) >= 2]
     while remaining:
         ring = list(remaining.pop())
         while ring[0] != ring[-1]:
@@ -48,7 +48,8 @@ def join_rings(parts):
                     break
             else:
                 raise ValueError('Incomplete water boundary. Supply the complete OSM relation.')
-        yield ring
+        if len(ring) >= 4:
+            yield ring
 
 
 def compile_map(district, waters):
@@ -97,16 +98,22 @@ def compile_map(district, waters):
             kind = 'house'
         try:
             levels = max(1, min(9, int(float(t.get('building:levels', '0')))))
-        except ValueError:
+        except (ValueError, OverflowError):
             levels = 1
         if not t.get('building:levels'):
             levels = 3 if kind == 'mall' else 2 if area > 42 else 1
         buildings.append([int(key), kind, levels, points, t.get('name', '') if kind == 'mall' else ''])
 
     for relation in ('2277566', '2277567'):
-        parts = [ways[key][0] for key, role in relations[relation] if role == 'outer']
+        if relation not in relations:
+            continue
+        parts = [
+            ways[key][0] for key, role in relations[relation]
+            if role == 'outer' and key in ways and len(ways[key][0]) >= 2
+        ]
         for ring in join_rings(parts):
-            areas.append(['water', [nodes[node] for node in ring]])
+            if all(node in nodes for node in ring):
+                areas.append(['water', [nodes[node] for node in ring]])
     return {
         'name': 'Екатеринбург',
         'attribution': '© OpenStreetMap contributors',

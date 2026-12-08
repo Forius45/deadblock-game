@@ -144,7 +144,7 @@ export class AtmosphereSystem {
     // Stars follow player sky dome and fade in at night during clear skies
     this.stars.position.set(playerPos.x, playerPos.y, playerPos.z);
     const starVis = isHazardous ? 0 : Math.max(0, 1 - dayFactor * 2.2);
-    this.starMat.opacity = starVis * daylight * (0.75 + Math.sin(performance.now() * 0.003) * 0.2);
+    this.starMat.opacity = starVis * (0.75 + Math.sin(performance.now() * 0.003) * 0.2);
 
     // Weather-specific particle visuals!
     const arr = this.pGeo.attributes.position.array;
@@ -178,7 +178,7 @@ export class AtmosphereSystem {
       this.pMat.opacity = 0.35;
     }
 
-    this.pMat.opacity *= daylight;
+    this.pMat.opacity *= isHazardous ? (0.45 + 0.55 * daylight) : daylight;
 
     const t = performance.now() * 0.001;
     for (let i = 0; i < this.particleCount; i++) {
@@ -266,7 +266,7 @@ const MAP_COLORS = {
   [BLOCK.GLASS_DARK]: '#366575',
 };
 
-export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, baseWaypoint, vehicles = null, animals = null) {
+export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, baseWaypoint, vehicles = null, animals = null, keenHearing = false) {
   const radius = 28; // blocks from center
   const step = 1;
   const scale = size / (radius * 2);
@@ -329,7 +329,8 @@ export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, b
     }
   }
 
-  // Zombies (red dots, larger orange-red for Brute)
+  // Zombies (red dots, larger orange-red for Brute; extended border blips with keenHearing)
+  const maxZombieDist = keenHearing ? 44 : radius;
   for (const z of zombies) {
     const dx = z.group.position.x - playerPos.x;
     const dz = z.group.position.z - playerPos.z;
@@ -337,6 +338,12 @@ export function renderMinimap(ctx, size, world, playerPos, playerYaw, zombies, b
       ctx.fillStyle = z.isBrute ? '#ff8800' : '#ff2e2e';
       const r = z.isBrute ? 3 : 2;
       ctx.fillRect((dx + radius) * scale - r, (dz + radius) * scale - r, r * 2, r * 2);
+    } else if (keenHearing && Math.hypot(dx, dz) <= maxZombieDist) {
+      const m = Math.max(Math.abs(dx), Math.abs(dz));
+      const c = m > radius - 1.2 ? (radius - 1.2) / m : 1;
+      ctx.fillStyle = z.isBrute ? '#ffb347' : '#ff7a7a';
+      const r = z.isBrute ? 2.5 : 1.5;
+      ctx.fillRect((dx * c + radius) * scale - r, (dz * c + radius) * scale - r, r * 2, r * 2);
     }
   }
 

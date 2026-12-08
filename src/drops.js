@@ -110,7 +110,9 @@ export class DropManager {
     const speed = 0.65 + Math.random() * 0.85;
     const vel = throwDirection
       ? new THREE.Vector3(throwDirection.x * 5.2, Math.max(1.6, throwDirection.y * 3.8 + 2.0), throwDirection.z * 5.2)
-      : new THREE.Vector3(Math.cos(angle) * speed, 2.9 + Math.random() * 1.1, Math.sin(angle) * speed);
+      : roomDropId
+        ? new THREE.Vector3(0, 0, 0)
+        : new THREE.Vector3(Math.cos(angle) * speed, 2.9 + Math.random() * 1.1, Math.sin(angle) * speed);
     this.addDrop({
       itemId,
       count,
@@ -123,11 +125,18 @@ export class DropManager {
     });
   }
 
+  isEmbeddedSolid(pos, bx, by, bz) {
+    if (!this.world.isSolid(bx, by, bz)) return false;
+    const info = BLOCK_INFO[this.world.getBlock(bx, by, bz)];
+    if (info?.isBed && pos.y >= by + 0.56) return false;
+    return true;
+  }
+
   rescueFromSolid(pos) {
     const bx = Math.floor(pos.x);
     const by = Math.floor(pos.y);
     const bz = Math.floor(pos.z);
-    if (!this.world.isSolid(bx, by, bz)) return;
+    if (!this.isEmbeddedSolid(pos, bx, by, bz)) return;
     const candidates = [
       [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
       [1, 1, 0], [-1, 1, 0], [0, 1, 1], [0, 1, -1], [0, -1, 0],
@@ -149,14 +158,14 @@ export class DropManager {
     const bx = Math.floor(pos.x);
     const by = Math.floor(pos.y);
     const bz = Math.floor(pos.z);
-    if (this.world.isSolid(bx, by, bz)) {
+    if (this.isEmbeddedSolid(pos, bx, by, bz)) {
       this.rescueFromSolid(pos);
       return;
     }
-    if (pos.x - bx < DROP_MARGIN && this.world.isSolid(bx - 1, by, bz)) pos.x = bx + DROP_MARGIN;
-    else if (bx + 1 - pos.x < DROP_MARGIN && this.world.isSolid(bx + 1, by, bz)) pos.x = bx + 1 - DROP_MARGIN;
-    if (pos.z - bz < DROP_MARGIN && this.world.isSolid(bx, by, bz - 1)) pos.z = bz + DROP_MARGIN;
-    else if (bz + 1 - pos.z < DROP_MARGIN && this.world.isSolid(bx, by, bz + 1)) pos.z = bz + 1 - DROP_MARGIN;
+    if (pos.x - bx < DROP_MARGIN && this.isEmbeddedSolid(pos, bx - 1, by, bz)) pos.x = bx + DROP_MARGIN;
+    else if (bx + 1 - pos.x < DROP_MARGIN && this.isEmbeddedSolid(pos, bx + 1, by, bz)) pos.x = bx + 1 - DROP_MARGIN;
+    if (pos.z - bz < DROP_MARGIN && this.isEmbeddedSolid(pos, bx, by, bz - 1)) pos.z = bz + DROP_MARGIN;
+    else if (bz + 1 - pos.z < DROP_MARGIN && this.isEmbeddedSolid(pos, bx, by, bz + 1)) pos.z = bz + 1 - DROP_MARGIN;
   }
 
   hasClearLine(dropPos, targetPos, dist) {
@@ -252,6 +261,8 @@ export class DropManager {
   }
 
   update(dt, playerPos, inventory, onPickedUp, manual = false, allowPickup = true) {
+    let pickedUp = false;
+    let claimed = false;
     const target = new THREE.Vector3(playerPos.x, playerPos.y + 0.9, playerPos.z);
     const radius = manual ? MANUAL_PICKUP_RADIUS : PICKUP_RADIUS;
 
@@ -288,23 +299,27 @@ export class DropManager {
         if (manual || dist < COLLECT_RADIUS) {
           if (d.roomDropId) {
             const count = Math.min(d.count, inventory.remainingCapacity(d.itemId));
-            this.onRoomDropPickup?.(d.roomDropId, count, (granted) => {
-              const picked = inventory.addItem(granted.itemId, granted.count, granted.ammo);
-              if (picked > 0) {
-                sound.pickup();
-                onPickedUp?.(granted.itemId, picked, d.notify);
-              }
-              // Space may have been used by another pickup while the request was in flight.
-              if (picked < granted.count) {
-                this.spawn(granted.itemId, granted.count - picked, d.pos.x, d.pos.y, d.pos.z, {
-                  ammo: granted.ammo, notify: d.notify, throwDirection: new THREE.Vector3(),
-                });
-              }
-            });
+            if (count > 0 && this.onRoomDropPickup) {
+              claimed = true;
+              this.onRoomDropPickup(d.roomDropId, count, (granted) => {
+                const picked = inventory.addItem(granted.itemId, granted.count, granted.ammo);
+                if (picked > 0) {
+                  sound.pickup();
+                  onPickedUp?.(granted.itemId, picked, d.notify);
+                }
+                // Space may have been used by another pickup while the request was in flight.
+                if (picked < granted.count) {
+                  this.spawn(granted.itemId, granted.count - picked, d.pos.x, d.pos.y, d.pos.z, {
+                    ammo: granted.ammo, notify: d.notify, throwDirection: new THREE.Vector3(),
+                  });
+                }
+              });
+            }
             continue;
           }
           const picked = inventory.addItem(d.itemId, d.count, d.ammo);
           if (picked > 0) {
+            pickedUp = true;
             d.count -= picked;
             sound.pickup();
             onPickedUp?.(d.itemId, picked, d.notify);
@@ -369,6 +384,7 @@ export class DropManager {
       d.mesh.position.set(d.pos.x, d.pos.y + bob, d.pos.z);
       d.mesh.rotation.y = d.age * 2.1 + d.bobSeed;
     }
+    return { pickedUp, claimed };
   }
 
   serialize() {
